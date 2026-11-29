@@ -45,6 +45,34 @@ Inicia el script principal de Python desde la Terminal:
 ```
 (Nota: La primera vez que ejecutes la app, se creará automáticamente la base de datos juegos_coleccion.db y las carpetas locales para carátulas y tickets).
 
+---
+
+## 📦 Cómo empaquetar la app en un ejecutable (.app / .exe)
+
+Si prefieres convertir tu script en una aplicación independiente para poder abrirla con doble clic sin necesidad de usar la terminal ni instalar Python en otros equipos, puedes usar PyInstaller.
+
+1. Instalar PyInstaller
+   Abre tu terminal y ejecuta:
+```
+   pip3 install pyinstaller
+```
+
+2. Generar el ejecutable (Modo Ventana / Ocultar Terminal)
+   Entra en la carpeta del proyecto y ejecuta el siguiente comando:
+
+En macOS:
+```
+pyinstaller --noconsole --onedir MisJuegos.py
+```
+
+En Windows:
+      
+```
+pyinstaller --noconsole --onedir MisJuegos.py
+```
+
+(Explicación de los parámetros: --noconsole oculta la ventana negra de comandos al iniciar, y --onedir empaqueta la app junto a sus dependencias en una carpeta limpia dentro de dist/).
+Una vez finalice el proceso, encontrarás tu aplicación lista dentro de la carpeta dist/ColeccionJuegos.
 
 ---
 
