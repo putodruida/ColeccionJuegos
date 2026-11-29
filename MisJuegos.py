@@ -608,9 +608,23 @@ class ColeccionJuegosApp:
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
-    c.execute("SELECT COUNT(*) FROM juegos WHERE edicion != 'Solo Steelbook'")
-    total_val = c.fetchone()[0]
-    self.lbl_total_juegos.config(text=f"Juegos Totales: {total_val}")
+    if self.plataforma_activa == "TODAS":
+      c.execute("SELECT COUNT(*) FROM juegos WHERE edicion != 'Solo Steelbook'")
+      total_val = c.fetchone()[0]
+      self.lbl_total_juegos.config(text=f"Juegos Totales: {total_val}")
+    elif self.plataforma_activa == "Steelbook":
+      c.execute("SELECT COUNT(*) FROM juegos WHERE edicion = 'Solo Steelbook'")
+      total_val = c.fetchone()[0]
+      self.lbl_total_juegos.config(text=f"Juegos Steelbook: {total_val}")
+    else:
+      c.execute(
+          "SELECT COUNT(*) FROM juegos WHERE plataforma = ?",
+          (self.plataforma_activa,),
+      )
+      total_val = c.fetchone()[0]
+      self.lbl_total_juegos.config(
+          text=f"Juegos {self.plataforma_activa}: {total_val}"
+      )
 
     conn.close()
 
@@ -626,16 +640,16 @@ class ColeccionJuegosApp:
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        "SELECT plataforma, COUNT(*) FROM juegos WHERE plataforma IS NOT NULL AND"
-        " plataforma != '' GROUP BY plataforma"
+        "SELECT DISTINCT plataforma FROM juegos WHERE plataforma IS NOT NULL AND"
+        " plataforma != ''"
     )
-    conteo_plats = {row[0]: row[1] for row in c.fetchall()}
+    plats_db = [row[0] for row in c.fetchall()]
 
     c.execute("SELECT COUNT(*) FROM juegos WHERE edicion = 'Solo Steelbook'")
     count_steel = c.fetchone()[0]
     conn.close()
 
-    plats_ordenadas = sorted([p for p in conteo_plats.keys() if p != "TODAS"])
+    plats_ordenadas = sorted([p for p in plats_db if p != "TODAS"])
     todas_plats = ["TODAS"] + plats_ordenadas
     if count_steel > 0:
       todas_plats.append("Steelbook")
@@ -648,38 +662,47 @@ class ColeccionJuegosApp:
         fg="#6272a4",
     ).pack(side="left", padx=(0, 10))
 
+    opciones_desplegable = []
+    self.mapeo_opciones = {}
+
     for plat in todas_plats:
-      is_active = self.plataforma_activa == plat
-      bg_color = "#bd93f9" if is_active else "#44475a"
-      fg_color = "#282a36" if is_active else "#f8f8f2"
-
       if plat == "TODAS":
-        texto_pestana = "TODAS"
+        txt = "TODAS"
       elif plat == "Steelbook":
-        texto_pestana = f"STEELBOOK -- {count_steel}"
+        txt = "Steelbook"
       else:
-        cantidad = conteo_plats.get(plat, 0)
-        texto_pestana = f"{plat.upper()} -- {cantidad}"
+        txt = plat.upper()
 
-      lbl_tab = tk.Label(
-          self.nav_frame,
-          text=texto_pestana,
-          bg=bg_color,
-          fg=fg_color,
-          font=("Helvetica", 9, "bold"),
-          padx=12,
-          pady=6,
-      )
-      lbl_tab.bind(
-          "<Button-1>", lambda e, p=plat: self.cambiar_plataforma(p)
-      )
-      lbl_tab.pack(side="left", padx=4, pady=6)
+      opciones_desplegable.append(txt)
+      self.mapeo_opciones[txt] = plat
 
+    self.combo_consola = ttk.Combobox(
+        self.nav_frame,
+        values=opciones_desplegable,
+        font=("Helvetica", 9, "bold"),
+        state="readonly",
+        width=25,
+    )
+    self.combo_consola.pack(side="left", padx=4, pady=6)
+
+    opcion_actual = "TODAS"
+    for txt, plat in self.mapeo_opciones.items():
+      if plat == self.plataforma_activa:
+        opcion_actual = txt
+        break
+    self.combo_consola.set(opcion_actual)
+
+    def al_seleccionar_consola(event=None):
+      seleccion = self.combo_consola.get()
+      plat_real = self.mapeo_opciones.get(seleccion, "TODAS")
+      self.cambiar_plataforma(plat_real)
+
+    self.combo_consola.bind("<<ComboboxSelected>>", al_seleccionar_consola)
     self.actualizar_limite_ventana()
 
   def cambiar_plataforma(self, plataforma):
     self.plataforma_activa = plataforma
-    self.actualizar_pestanas_plataformas()
+    self.actualizar_contadores_globales()
     self.entry_buscar.delete(0, tk.END)
     self.cargar_juegos()
 
