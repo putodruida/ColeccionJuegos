@@ -62,17 +62,17 @@ Si prefieres convertir tu script en una aplicación independiente para poder abr
 
 En macOS:
 ```
-pyinstaller --noconsole --onedir MisJuegos.py
+pyinstaller --noconsole --onedir --icon=icono.icns MisJuegos.py
 ```
 
 En Windows:
       
 ```
-pyinstaller --noconsole --onedir MisJuegos.py
+pyinstaller --noconsole --onedir --icon=icono.ico MisJuegos.py
 ```
 
-(Explicación de los parámetros: --noconsole oculta la ventana negra de comandos al iniciar, y --onedir empaqueta la app junto a sus dependencias en una carpeta limpia dentro de dist/).
-Una vez finalice el proceso, encontrarás tu aplicación lista dentro de la carpeta dist/ColeccionJuegos.
+(Explicación de los parámetros: --noconsole oculta la ventana negra de comandos, --onedir empaqueta la app en una carpeta limpia dentro de dist/, y --icon asigna el icono personalizado).
+Una vez finalice el proceso, encontrarás tu aplicación personalizada dentro de la carpeta dist/ColeccionJuegos.
 
 ---
 
