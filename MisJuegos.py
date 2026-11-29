@@ -318,18 +318,15 @@ class ColeccionJuegosApp:
       if self.canvas.yview() == (0.0, 1.0):
         return
 
-      # Control de desplazamiento suave y natural por unidades reducidas
       if sys.platform == "darwin":
-        # En Mac el delta suele ser pequeño por evento; ajustamos divisor o limitamos
         paso = event.delta
         if abs(paso) > 20:
-          paso = paso / 12  # Suaviza saltos bruscos
+          paso = paso / 12
         self.canvas.yview_scroll(int(-1 * paso), "units")
       else:
         delta = event.delta
         if delta == 0 and hasattr(event, "num"):
           delta = -120 if event.num == 4 else 120
-        # En Windows evitamos saltos gigantescos limitando elidades a +1 o -1 por evento de rueda
         unidades = -1 if delta > 0 else 1
         self.canvas.yview_scroll(unidades, "units")
     except Exception:
@@ -417,10 +414,10 @@ class ColeccionJuegosApp:
       )
 
   def crear_interfaz(self):
-    top_frame = tk.Frame(self.root, bg="#282a36", pady=12, padx=15)
-    top_frame.pack(fill="x")
+    self.top_frame = tk.Frame(self.root, bg="#282a36", pady=12, padx=15)
+    self.top_frame.pack(fill="x")
 
-    btn_agregar_container = tk.Frame(top_frame, bg="#50fa7b")
+    btn_agregar_container = tk.Frame(self.top_frame, bg="#50fa7b")
     btn_agregar_container.pack(side="left")
     lbl_btn_agregar = tk.Label(
         btn_agregar_container,
@@ -443,15 +440,15 @@ class ColeccionJuegosApp:
     )
 
     self.lbl_total_juegos = tk.Label(
-        top_frame,
+        self.top_frame,
         text="Juegos Totales: 0",
         font=("Helvetica", 11, "bold"),
         bg="#282a36",
         fg="#f8f8f2",
     )
-    self.lbl_total_juegos.pack(side="left", expand=True)
+    self.lbl_total_juegos.pack(side="left", expand=True, padx=10)
 
-    search_right_frame = tk.Frame(top_frame, bg="#282a36")
+    search_right_frame = tk.Frame(self.top_frame, bg="#282a36")
     search_right_frame.pack(side="right")
 
     tk.Label(
@@ -481,13 +478,10 @@ class ColeccionJuegosApp:
     )
     self.footer_frame.pack(side="bottom", fill="x")
 
-    self.footer_left_frame = tk.Frame(self.footer_frame, bg="#282a36")
-    self.footer_left_frame.pack(side="left", fill="x", expand=True)
+    self.footer_right_frame = tk.Frame(self.footer_frame, bg="#282a36")
+    self.footer_right_frame.pack(side="right")
 
-    footer_right_frame = tk.Frame(self.footer_frame, bg="#282a36")
-    footer_right_frame.pack(side="right")
-
-    btn_exp_container = tk.Frame(footer_right_frame, bg="#8be9fd")
+    btn_exp_container = tk.Frame(self.footer_right_frame, bg="#8be9fd")
     btn_exp_container.pack(side="left", padx=4)
     lbl_exp = tk.Label(
         btn_exp_container,
@@ -507,7 +501,7 @@ class ColeccionJuegosApp:
         "<Leave>", lambda e: btn_exp_container.configure(bg="#8be9fd")
     )
 
-    btn_imp_container = tk.Frame(footer_right_frame, bg="#ffb86c")
+    btn_imp_container = tk.Frame(self.footer_right_frame, bg="#ffb86c")
     btn_imp_container.pack(side="left", padx=4)
     lbl_imp = tk.Label(
         btn_imp_container,
@@ -591,6 +585,19 @@ class ColeccionJuegosApp:
         "<Button-5>", lambda e: self.canvas.yview_scroll(1, "units")
     )
 
+  def actualizar_limite_ventana(self):
+    self.root.update_idletasks()
+    ancho_top = self.top_frame.winfo_reqwidth()
+    ancho_nav = self.nav_frame.winfo_reqwidth()
+    ancho_footer = self.footer_right_frame.winfo_reqwidth() + 40
+
+    ancho_minimo = max(ancho_top, ancho_nav, ancho_footer, 680)
+    alto_minimo = 450
+
+    self.root.minsize(ancho_minimo, alto_minimo)
+    if self.root.winfo_width() < ancho_minimo:
+      self.root.geometry(f"{ancho_minimo}x{self.root.winfo_height()}")
+
   def on_canvas_configure(self, event):
     self.canvas.itemconfig(self.canvas_window, width=event.width)
     if self._resize_timer:
@@ -605,54 +612,7 @@ class ColeccionJuegosApp:
     total_val = c.fetchone()[0]
     self.lbl_total_juegos.config(text=f"Juegos Totales: {total_val}")
 
-    c.execute(
-        "SELECT plataforma, COUNT(*) FROM juegos WHERE plataforma IS NOT NULL"
-        " AND plataforma != '' GROUP BY plataforma"
-    )
-    conteo_dict = {row[0]: row[1] for row in c.fetchall()}
-
-    c.execute("SELECT COUNT(*) FROM juegos WHERE edicion = 'Solo Steelbook'")
-    count_steel = c.fetchone()[0]
-    if count_steel > 0:
-      conteo_dict["Steelbook"] = count_steel
-
     conn.close()
-
-    conteo_plats = sorted(conteo_dict.items(), key=lambda x: x[0])
-
-    for widget in self.footer_left_frame.winfo_children():
-      widget.destroy()
-
-    tk.Label(
-        self.footer_left_frame,
-        text="Resumen:",
-        font=("Helvetica", 9, "bold"),
-        bg="#282a36",
-        fg="#6272a4",
-    ).pack(side="left", padx=(0, 10))
-
-    if not conteo_plats:
-      tk.Label(
-          self.footer_left_frame,
-          text="Sin juegos registrados",
-          font=("Helvetica", 9),
-          bg="#282a36",
-          fg="#6272a4",
-      ).pack(side="left")
-      return
-
-    for plat, count in conteo_plats:
-      badge_text = f"{plat}: {count}"
-      lbl_badge = tk.Label(
-          self.footer_left_frame,
-          text=badge_text,
-          font=("Helvetica", 8, "bold"),
-          bg="#44475a",
-          fg="#f8f8f2",
-          padx=8,
-          pady=3,
-      )
-      lbl_badge.pack(side="left", padx=4)
 
   def on_buscar_keyrelease(self, event):
     texto = self.entry_buscar.get().strip()
@@ -666,17 +626,18 @@ class ColeccionJuegosApp:
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        "SELECT DISTINCT plataforma FROM juegos WHERE plataforma IS NOT NULL AND"
-        " plataforma != ''"
+        "SELECT plataforma, COUNT(*) FROM juegos WHERE plataforma IS NOT NULL AND"
+        " plataforma != '' GROUP BY plataforma"
     )
-    plats = [row[0] for row in c.fetchall()]
+    conteo_plats = {row[0]: row[1] for row in c.fetchall()}
 
     c.execute("SELECT COUNT(*) FROM juegos WHERE edicion = 'Solo Steelbook'")
-    has_steel = c.fetchone()[0] > 0
+    count_steel = c.fetchone()[0]
     conn.close()
 
-    todas_plats = ["TODAS"] + sorted([p for p in plats if p != "TODAS"])
-    if has_steel:
+    plats_ordenadas = sorted([p for p in conteo_plats.keys() if p != "TODAS"])
+    todas_plats = ["TODAS"] + plats_ordenadas
+    if count_steel > 0:
       todas_plats.append("Steelbook")
 
     tk.Label(
@@ -692,9 +653,17 @@ class ColeccionJuegosApp:
       bg_color = "#bd93f9" if is_active else "#44475a"
       fg_color = "#282a36" if is_active else "#f8f8f2"
 
+      if plat == "TODAS":
+        texto_pestana = "TODAS"
+      elif plat == "Steelbook":
+        texto_pestana = f"STEELBOOK -- {count_steel}"
+      else:
+        cantidad = conteo_plats.get(plat, 0)
+        texto_pestana = f"{plat.upper()} -- {cantidad}"
+
       lbl_tab = tk.Label(
           self.nav_frame,
-          text=plat.upper(),
+          text=texto_pestana,
           bg=bg_color,
           fg=fg_color,
           font=("Helvetica", 9, "bold"),
@@ -705,6 +674,8 @@ class ColeccionJuegosApp:
           "<Button-1>", lambda e, p=plat: self.cambiar_plataforma(p)
       )
       lbl_tab.pack(side="left", padx=4, pady=6)
+
+    self.actualizar_limite_ventana()
 
   def cambiar_plataforma(self, plataforma):
     self.plataforma_activa = plataforma
@@ -720,6 +691,7 @@ class ColeccionJuegosApp:
       entry_barras,
       chk_completo,
       completo_var,
+      es_edicion=False,
   ):
     def al_cambiar_edicion(event=None):
       edicion_actual = combo_ed.get()
@@ -740,13 +712,13 @@ class ColeccionJuegosApp:
         entry_barras.config(state="normal", bg="#44475a")
       else:
         chk_completo.config(state="normal")
-        completo_var.set(1)
         combo_plat.config(state="readonly")
         entry_codigo.config(state="normal", bg="#44475a")
         entry_barras.config(state="normal", bg="#44475a")
 
     combo_ed.bind("<<ComboboxSelected>>", al_cambiar_edicion)
-    al_cambiar_edicion()
+    if not es_edicion:
+      al_cambiar_edicion()
 
   def copiar_al_portapapeles_con_popup(self, texto, widget_referencia):
     self.root.clipboard_clear()
@@ -1032,10 +1004,22 @@ class ColeccionJuegosApp:
         fg="#ff79c6",
     ).pack(anchor="w", pady=(2, 8))
 
-    if discos:
+    if discos is not None and discos != "":
+      pila_plats = [
+          "SNES",
+          "Game Boy",
+          "Game Boy Color",
+          "Game Boy Advance",
+          "GameBoy Advance",
+      ]
+      if plataforma in pila_plats:
+        texto_discos = f"PILA: {discos}"
+      else:
+        texto_discos = f"Nº DE DISCOS: {discos}"
+
       tk.Label(
           right_col,
-          text=f"Nº DE DISCOS: {discos}",
+          text=texto_discos,
           font=("Helvetica", 9, "bold"),
           bg="#282a36",
           fg="#ffffff",
@@ -1253,7 +1237,6 @@ class ColeccionJuegosApp:
         left_form, values=LISTA_PLATAFORMAS, font=("Helvetica", 10), state="readonly"
     )
     combo_plat.pack(fill="x", ipady=2, pady=(0, 6))
-    combo_plat.set("PS5")
 
     tk.Label(
         left_form,
@@ -1266,7 +1249,6 @@ class ColeccionJuegosApp:
         left_form, values=LISTA_EDICIONES, font=("Helvetica", 10), state="readonly"
     )
     combo_ed.pack(fill="x", ipady=2, pady=(0, 6))
-    combo_ed.set("Ed. Estándar")
 
     tk.Label(
         left_form,
@@ -1319,15 +1301,21 @@ class ColeccionJuegosApp:
     )
     entry_precio.pack(fill="x", ipady=2, pady=(0, 6))
 
-    tk.Label(
+    # --- Campo Dinámico: Nº de Discos / Pila ---
+    lbl_discos_titulo = tk.Label(
         right_form,
         text="Nº de Discos:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(2, 1))
+    )
+    lbl_discos_titulo.pack(anchor="w", pady=(2, 1))
+
+    discos_widget_frame = tk.Frame(right_form, bg="#282a36")
+    discos_widget_frame.pack(fill="x", pady=(0, 6))
+
     entry_discos = tk.Entry(
-        right_form,
+        discos_widget_frame,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
@@ -1335,7 +1323,46 @@ class ColeccionJuegosApp:
         relief="flat",
     )
     entry_discos.insert(0, "1")
-    entry_discos.pack(fill="x", ipady=2, pady=(0, 6))
+    entry_discos.pack(fill="x", ipady=2)
+
+    combo_pila = ttk.Combobox(
+        discos_widget_frame,
+        values=["CR2025", "CR1616", "No"],
+        font=("Helvetica", 10),
+        state="readonly",
+    )
+
+    def al_cambiar_plataforma(event=None):
+      plat = combo_plat.get().strip()
+      pila_plats = [
+          "SNES",
+          "Game Boy",
+          "Game Boy Color",
+          "Game Boy Advance",
+          "GameBoy Advance",
+      ]
+      nula_plats = ["DS", "3DS", "Switch", "Switch 2"]
+
+      if plat in pila_plats:
+        lbl_discos_titulo.config(text="Pila:")
+        entry_discos.pack_forget()
+        combo_pila.pack(fill="x", ipady=2)
+      elif plat in nula_plats:
+        lbl_discos_titulo.config(text="Nº de Discos:")
+        combo_pila.pack_forget()
+        entry_discos.pack(fill="x", ipady=2)
+        entry_discos.delete(0, tk.END)
+        entry_discos.config(state="disabled", bg="#383a59")
+      else:
+        lbl_discos_titulo.config(text="Nº de Discos:")
+        combo_pila.pack_forget()
+        entry_discos.pack(fill="x", ipady=2)
+        entry_discos.config(state="normal", bg="#44475a")
+        if not entry_discos.get():
+          entry_discos.insert(0, "1")
+
+    combo_plat.bind("<<ComboboxSelected>>", al_cambiar_plataforma)
+    al_cambiar_plataforma()
 
     tk.Label(
         right_form,
@@ -1348,7 +1375,6 @@ class ColeccionJuegosApp:
         right_form, values=LISTA_CAJAS, font=("Helvetica", 10), state="readonly"
     )
     combo_caja.pack(fill="x", ipady=2, pady=(0, 6))
-    combo_caja.set("Plástico")
 
     tk.Label(
         right_form,
@@ -1464,7 +1490,13 @@ class ColeccionJuegosApp:
     chk_completo.pack(pady=4)
 
     self.configurar_comportamiento_edicion(
-        combo_ed, combo_plat, entry_codigo, entry_barras, chk_completo, completo_var
+        combo_ed,
+        combo_plat,
+        entry_codigo,
+        entry_barras,
+        chk_completo,
+        completo_var,
+        es_edicion=False,
     )
 
     def guardar(event=None):
@@ -1475,8 +1507,43 @@ class ColeccionJuegosApp:
       codigo_barras = (
           "" if edicion == "Solo Steelbook" else entry_barras.get().strip()
       )
-      discos = entry_discos.get().strip() or "1"
+
+      pila_plats = [
+          "SNES",
+          "Game Boy",
+          "Game Boy Color",
+          "Game Boy Advance",
+          "GameBoy Advance",
+      ]
+      nula_plats = ["DS", "3DS", "Switch", "Switch 2"]
+
+      if not edicion:
+        messagebox.showerror("Faltan datos", "Debes seleccionar una Edición.")
+        return
+      if edicion != "Solo Steelbook" and not plataforma:
+        messagebox.showerror(
+            "Faltan datos", "Debes seleccionar una Plataforma."
+        )
+        return
       tipo_caja = combo_caja.get().strip()
+      if not tipo_caja:
+        messagebox.showerror(
+            "Faltan datos", "Debes seleccionar un tipo de Caja."
+        )
+        return
+
+      if plataforma in nula_plats:
+        discos = None
+      elif plataforma in pila_plats:
+        discos = combo_pila.get().strip()
+        if not discos:
+          messagebox.showerror(
+              "Faltan datos", "Debes seleccionar el tipo de Pila."
+          )
+          return
+      else:
+        discos = entry_discos.get().strip() or "1"
+
       tienda_ticket = entry_tienda.get().strip()
       completo = (
           0
@@ -1495,9 +1562,9 @@ class ColeccionJuegosApp:
         )
         return
 
-      if not titulo or (edicion != "Solo Steelbook" and not plataforma):
+      if not titulo:
         messagebox.showerror(
-            "Faltan datos", "El nombre y la plataforma son obligatorios."
+            "Faltan datos", "El nombre del juego es obligatorio."
         )
         return
 
@@ -1629,10 +1696,8 @@ class ColeccionJuegosApp:
         left_form, values=LISTA_PLATAFORMAS, font=("Helvetica", 10), state="readonly"
     )
     combo_plat.pack(fill="x", ipady=2, pady=(0, 6))
-    if plat_ant in LISTA_PLATAFORMAS:
+    if plat_ant and plat_ant in LISTA_PLATAFORMAS:
       combo_plat.set(plat_ant)
-    else:
-      combo_plat.set("PS5")
 
     tk.Label(
         left_form,
@@ -1645,10 +1710,8 @@ class ColeccionJuegosApp:
         left_form, values=LISTA_EDICIONES, font=("Helvetica", 10), state="readonly"
     )
     combo_ed.pack(fill="x", ipady=2, pady=(0, 6))
-    if ed_ant in LISTA_EDICIONES:
+    if ed_ant and ed_ant in LISTA_EDICIONES:
       combo_ed.set(ed_ant)
-    else:
-      combo_ed.set("Ed. Estándar")
 
     tk.Label(
         left_form,
@@ -1709,15 +1772,21 @@ class ColeccionJuegosApp:
     )
     entry_precio.pack(fill="x", ipady=2, pady=(0, 6))
 
-    tk.Label(
+    # --- Campo Dinámico: Nº de Discos / Pila ---
+    lbl_discos_titulo = tk.Label(
         right_form,
         text="Nº de Discos:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(2, 1))
+    )
+    lbl_discos_titulo.pack(anchor="w", pady=(2, 1))
+
+    discos_widget_frame = tk.Frame(right_form, bg="#282a36")
+    discos_widget_frame.pack(fill="x", pady=(0, 6))
+
     entry_discos = tk.Entry(
-        right_form,
+        discos_widget_frame,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
@@ -1725,7 +1794,46 @@ class ColeccionJuegosApp:
         relief="flat",
     )
     entry_discos.insert(0, discos_ant if discos_ant else "1")
-    entry_discos.pack(fill="x", ipady=2, pady=(0, 6))
+    entry_discos.pack(fill="x", ipady=2)
+
+    combo_pila = ttk.Combobox(
+        discos_widget_frame,
+        values=["CR2025", "CR1616", "No"],
+        font=("Helvetica", 10),
+        state="readonly",
+    )
+    if discos_ant in ["CR2025", "CR1616", "No"]:
+      combo_pila.set(discos_ant)
+
+    def al_cambiar_plataforma(event=None):
+      plat = combo_plat.get().strip()
+      pila_plats = [
+          "SNES",
+          "Game Boy",
+          "Game Boy Color",
+          "Game Boy Advance",
+          "GameBoy Advance",
+      ]
+      nula_plats = ["DS", "3DS", "Switch", "Switch 2"]
+
+      if plat in pila_plats:
+        lbl_discos_titulo.config(text="Pila:")
+        entry_discos.pack_forget()
+        combo_pila.pack(fill="x", ipady=2)
+      elif plat in nula_plats:
+        lbl_discos_titulo.config(text="Nº de Discos:")
+        combo_pila.pack_forget()
+        entry_discos.pack(fill="x", ipady=2)
+        entry_discos.delete(0, tk.END)
+        entry_discos.config(state="disabled", bg="#383a59")
+      else:
+        lbl_discos_titulo.config(text="Nº de Discos:")
+        combo_pila.pack_forget()
+        entry_discos.pack(fill="x", ipady=2)
+        entry_discos.config(state="normal", bg="#44475a")
+
+    combo_plat.bind("<<ComboboxSelected>>", al_cambiar_plataforma)
+    al_cambiar_plataforma()
 
     tk.Label(
         right_form,
@@ -1738,10 +1846,8 @@ class ColeccionJuegosApp:
         right_form, values=LISTA_CAJAS, font=("Helvetica", 10), state="readonly"
     )
     combo_caja.pack(fill="x", ipady=2, pady=(0, 6))
-    if caja_ant in LISTA_CAJAS:
+    if caja_ant and caja_ant in LISTA_CAJAS:
       combo_caja.set(caja_ant)
-    else:
-      combo_caja.set("Plástico")
 
     tk.Label(
         right_form,
@@ -1844,7 +1950,7 @@ class ColeccionJuegosApp:
     )
     btn_auto.pack(fill="x", pady=(4, 8))
 
-    completo_var = tk.IntVar(value=comp_ant)
+    completo_var = tk.IntVar(value=comp_ant if comp_ant is not None else 0)
     chk_completo = tk.Checkbutton(
         main_box,
         text=" ¿Juego completo (con caja y manual)?",
@@ -1859,7 +1965,13 @@ class ColeccionJuegosApp:
     chk_completo.pack(pady=4)
 
     self.configurar_comportamiento_edicion(
-        combo_ed, combo_plat, entry_codigo, entry_barras, chk_completo, completo_var
+        combo_ed,
+        combo_plat,
+        entry_codigo,
+        entry_barras,
+        chk_completo,
+        completo_var,
+        es_edicion=True,
     )
 
     def guardar_cambios(event=None):
@@ -1870,8 +1982,43 @@ class ColeccionJuegosApp:
       codigo_barras = (
           "" if edicion == "Solo Steelbook" else entry_barras.get().strip()
       )
-      discos = entry_discos.get().strip() or "1"
+
+      pila_plats = [
+          "SNES",
+          "Game Boy",
+          "Game Boy Color",
+          "Game Boy Advance",
+          "GameBoy Advance",
+      ]
+      nula_plats = ["DS", "3DS", "Switch", "Switch 2"]
+
+      if not edicion:
+        messagebox.showerror("Faltan datos", "Debes seleccionar una Edición.")
+        return
+      if edicion != "Solo Steelbook" and not plataforma:
+        messagebox.showerror(
+            "Faltan datos", "Debes seleccionar una Plataforma."
+        )
+        return
       tipo_caja = combo_caja.get().strip()
+      if not tipo_caja:
+        messagebox.showerror(
+            "Faltan datos", "Debes seleccionar un tipo de Caja."
+        )
+        return
+
+      if plataforma in nula_plats:
+        discos = None
+      elif plataforma in pila_plats:
+        discos = combo_pila.get().strip()
+        if not discos:
+          messagebox.showerror(
+              "Faltan datos", "Debes seleccionar el tipo de Pila."
+          )
+          return
+      else:
+        discos = entry_discos.get().strip() or "1"
+
       tienda_ticket = entry_tienda.get().strip()
       completo = (
           0
@@ -1890,9 +2037,9 @@ class ColeccionJuegosApp:
         )
         return
 
-      if not titulo or (edicion != "Solo Steelbook" and not plataforma):
+      if not titulo:
         messagebox.showerror(
-            "Faltan datos", "El nombre y la plataforma son obligatorios."
+            "Faltan datos", "El nombre del juego es obligatorio."
         )
         return
 
