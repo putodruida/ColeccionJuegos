@@ -2,7 +2,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import sqlite3
 import requests
-from PIL import Image, ImageTk
+from PIL import Image, ImageTk, ImageOps
 from io import BytesIO
 import threading
 import os
@@ -10,6 +10,7 @@ import sys
 import hashlib
 import shutil
 import zipfile
+import urllib.parse
 
 # --- CONFIGURACIÓN DE RUTAS Y BASE DE DATOS PORTÁTIL ---
 if getattr(sys, 'frozen', False):
@@ -22,6 +23,10 @@ CARATULAS_DIR = os.path.join(BASE_DIR, "caratulas")
 TICKETS_DIR = os.path.join(BASE_DIR, "tickets")
 os.makedirs(CARATULAS_DIR, exist_ok=True)
 os.makedirs(TICKETS_DIR, exist_ok=True)
+
+HEADERS_WEB = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+}
 
 # Listas ordenadas obligatorias
 LISTA_PLATAFORMAS = [
@@ -61,7 +66,6 @@ def init_db():
     conn.close()
 
 def actualizar_estructura_db():
-    """Añade columnas nuevas si la base de datos es antigua y no las tiene"""
     try:
         conn = sqlite3.connect(DB_FILE)
         c = conn.cursor()
@@ -81,7 +85,6 @@ def actualizar_estructura_db():
         pass
 
 def guardar_archivo_local(ruta_origen, carpeta_destino):
-    """Copia un archivo seleccionado localmente a una carpeta específica de forma portable"""
     if not ruta_origen or not os.path.exists(ruta_origen):
         return ""
     try:
@@ -104,14 +107,16 @@ def guardar_ticket_desde_archivo(ruta_origen):
     return guardar_archivo_local(ruta_origen, TICKETS_DIR)
 
 def descargar_y_guardar_imagen(url):
-    """Descarga la carátula desde internet y la almacena localmente de forma permanente"""
     if not url:
         return ""
     if not url.startswith("http"):
         return url
     try:
-        resp = requests.get(url, timeout=6)
+        resp = requests.get(url, headers=HEADERS_WEB, timeout=8)
         if resp.status_code == 200:
+            img = Image.open(BytesIO(resp.content))
+            img.verify()
+            
             ext = ".jpg"
             if ".png" in url.lower():
                 ext = ".png"
@@ -126,8 +131,93 @@ def descargar_y_guardar_imagen(url):
         pass
     return url
 
+def es_caratula_vertical_valida(url):
+    """Comprueba mediante descarga rápida si la imagen cumple con proporciones válidas de portada"""
+    try:
+        r = requests.get(url, headers=HEADERS_WEB, timeout=4)
+        if r.status_code == 200:
+            im = Image.open(BytesIO(r.content))
+            w, h = im.size
+            # Una carátula válida debe ser vertical o casi cuadrada, nunca un banner horizontal gigante
+            if h >= w or w <= h * 1.3:
+                return True
+    except Exception:
+        pass
+    return False
+
+def buscar_candidatas_por_nombre(nombre_juego):
+    if not nombre_juego:
+        return []
+    
+    candidatas_brutas = []
+    for lang in ["en", "es"]:
+        try:
+            sufijo = "video game" if lang == "en" else "videojuego"
+            query = urllib.parse.quote(f"{nombre_juego} {sufijo}")
+            url_search = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={query}&format=json"
+            resp = requests.get(url_search, headers=HEADERS_WEB, timeout=5)
+            
+            if resp.status_code == 200:
+                resultados = resp.json().get("query", {}).get("search", [])
+                for res in resultados[:8]:
+                    page_id = res["pageid"]
+                    url_img = f"https://{lang}.wikipedia.org/w/api.php?action=query&prop=pageimages&pageids={page_id}&pithumbsize=600&format=json"
+                    resp_img = requests.get(url_img, headers=HEADERS_WEB, timeout=5)
+                    if resp_img.status_code == 200:
+                        pages = resp_img.json().get("query", {}).get("pages", {})
+                        thumb = pages.get(str(page_id), {}).get("thumbnail", {}).get("source", "")
+                        if thumb and not thumb.lower().endswith(".svg") and thumb not in candidatas_brutas:
+                            candidatas_brutas.append(thumb)
+        except Exception:
+            pass
+
+    try:
+        query_steam = urllib.parse.quote(nombre_juego)
+        url_steam = f"https://store.steampowered.com/api/storesearch/?term={query_steam}&l=spanish&cc=ES"
+        resp_steam = requests.get(url_steam, headers=HEADERS_WEB, timeout=5)
+        if resp_steam.status_code == 200:
+            items = resp_steam.json().get("items", [])
+            for item in items[:4]:
+                app_id = item.get("id")
+                if app_id:
+                    steam_url = f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/library_600x900.jpg"
+                    if steam_url not in candidatas_brutas:
+                        candidatas_brutas.append(steam_url)
+    except Exception:
+        pass
+
+    # Filtrar estrictamente
+    candidatas_validas = []
+    for url in candidatas_brutas:
+        if es_caratula_vertical_valida(url):
+            candidatas_validas.append(url)
+
+    return candidatas_validas
+
+def consultar_api_codigo_barras(barcode):
+    if not barcode:
+        return None, None
+    try:
+        url = f"https://api.upcitemdb.com/prod/trial/lookup?upc={barcode}"
+        resp = requests.get(url, headers=HEADERS_WEB, timeout=5)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("items"):
+                item = data["items"][0]
+                titulo = item.get("title", "")
+                images = item.get("images", [])
+                imagen_url = images[0] if images else ""
+                
+                # Validar si la imagen del código de barras es válida
+                if imagen_url and not es_caratula_vertical_valida(imagen_url):
+                    imagen_url = ""
+                    
+                return titulo, imagen_url
+    except Exception:
+        pass
+    return None, None
+
 def eliminar_archivo_antiguo_si_procede(archivo_ruta, columna_sql):
-    """Elimina un archivo del disco si existe y ya no se usa en ningún otro registro"""
     if not archivo_ruta:
         return
     
@@ -181,7 +271,6 @@ class ColeccionJuegosApp:
             pass
 
     def exportar_datos(self):
-        """Comprime la base de datos, carátulas y tickets en un único archivo ZIP"""
         archivo_destino = filedialog.asksaveasfilename(
             defaultextension=".zip",
             filetypes=[("Archivo ZIP de Respaldo", "*.zip")],
@@ -195,7 +284,6 @@ class ColeccionJuegosApp:
                 if os.path.exists(DB_FILE):
                     zipf.write(DB_FILE, os.path.basename(DB_FILE))
                 
-                # Añadir carpetas enteras si existen
                 for carpeta in [CARATULAS_DIR, TICKETS_DIR]:
                     if os.path.exists(carpeta):
                         for root_dir, dirs, files in os.walk(carpeta):
@@ -209,7 +297,6 @@ class ColeccionJuegosApp:
             messagebox.showerror("Error", f"No se pudo exportar la copia de seguridad:\n{e}")
 
     def importar_datos(self):
-        """Restaura la base de datos, carátulas y tickets desde un archivo ZIP de respaldo"""
         archivo_origen = filedialog.askopenfilename(
             filetypes=[("Archivo ZIP de Respaldo", "*.zip")],
             title="Seleccionar copia de seguridad para importar"
@@ -231,7 +318,6 @@ class ColeccionJuegosApp:
             messagebox.showerror("Error", f"El archivo seleccionado no es válido o está dañado:\n{e}")
 
     def crear_interfaz(self):
-        # 1. BARRA SUPERIOR
         top_frame = tk.Frame(self.root, bg="#282a36", pady=12, padx=15)
         top_frame.pack(fill="x")
 
@@ -255,11 +341,9 @@ class ColeccionJuegosApp:
         self.entry_buscar.pack(side="left", ipady=3)
         self.entry_buscar.bind("<KeyRelease>", self.on_buscar_keyrelease)
 
-        # 2. CONTENEDOR DE PLATAFORMAS
         self.nav_frame = tk.Frame(self.root, bg="#21222c", height=45, padx=15)
         self.nav_frame.pack(fill="x")
 
-        # 3. BARRA INFERIOR
         self.footer_frame = tk.Frame(self.root, bg="#282a36", height=45, padx=15, pady=6)
         self.footer_frame.pack(side="bottom", fill="x")
 
@@ -287,7 +371,6 @@ class ColeccionJuegosApp:
         lbl_imp.bind("<Enter>", lambda e: btn_imp_container.configure(bg="#ffcb8b"))
         lbl_imp.bind("<Leave>", lambda e: btn_imp_container.configure(bg="#ffb86c"))
 
-        # 4. ÁREA PRINCIPAL CON SCROLL
         main_container = tk.Frame(self.root, bg="#1e1e2e")
         main_container.pack(fill="both", expand=True, padx=15, pady=15)
 
@@ -411,7 +494,6 @@ class ColeccionJuegosApp:
         al_cambiar_edicion()
 
     def descargar_copia_ticket(self, ticket_archivo):
-        """Permite al usuario descargar una copia del archivo de ticket guardado"""
         if not ticket_archivo:
             return
         
@@ -435,6 +517,71 @@ class ColeccionJuegosApp:
                 messagebox.showinfo("Descarga completa", "¡Copia del ticket guardada con éxito!")
             except Exception as e:
                 messagebox.showerror("Error", f"No se pudo guardar el archivo:\n{e}")
+
+    def abrir_ventana_seleccion_caratula(self, candidatas, entry_img_target, entry_titulo_target, titulo_sugerido=""):
+        top_sel = tk.Toplevel(self.root)
+        top_sel.title("Seleccionar Carátula Correcta")
+        top_sel.geometry("720x560")
+        top_sel.configure(bg="#282a36")
+        top_sel.grab_set()
+        self.forzar_ventana_al_frente(top_sel)
+
+        tk.Label(top_sel, text="Haz clic sobre la carátula correcta para asignarla:", font=("Helvetica", 11, "bold"), bg="#282a36", fg="#f8f8f2").pack(pady=12)
+
+        canvas_sel = tk.Canvas(top_sel, bg="#1e1e2e", highlightthickness=0)
+        scrollbar_sel = ttk.Scrollbar(top_sel, orient="vertical", command=canvas_sel.yview)
+        frame_grid = tk.Frame(canvas_sel, bg="#1e1e2e")
+
+        frame_grid.bind("<Configure>", lambda e: canvas_sel.configure(scrollregion=canvas_sel.bbox("all")))
+        canvas_sel.create_window((0, 0), window=frame_grid, anchor="nw")
+        canvas_sel.configure(yscrollcommand=scrollbar_sel.set)
+
+        canvas_sel.pack(side="left", fill="both", expand=True, padx=15, pady=10)
+        scrollbar_sel.pack(side="right", fill="y", pady=10)
+
+        self.fotos_seleccion = []
+
+        def seleccionar(url_elegida):
+            if titulo_sugerido and not entry_titulo_target.get():
+                entry_titulo_target.delete(0, tk.END)
+                entry_titulo_target.insert(0, titulo_sugerido)
+            
+            entry_img_target.delete(0, tk.END)
+            entry_img_target.insert(0, url_elegida)
+            top_sel.destroy()
+            messagebox.showinfo("Éxito", "¡Carátula seleccionada y asignada correctamente!")
+
+        ancho_prev = 130
+        alto_prev = 170
+
+        for idx, url_img in enumerate(candidatas):
+            fila = idx // 3
+            col = idx % 3
+
+            thumb_card = tk.Frame(frame_grid, bg="#282a36", padx=6, pady=6, highlightbackground="#44475a", highlightthickness=1, cursor="hand2")
+            thumb_card.grid(row=fila, column=col, padx=12, pady=12)
+
+            lbl_thumb = tk.Label(thumb_card, bg="#1e1e2e", width=ancho_prev, height=alto_prev)
+            lbl_thumb.pack()
+
+            try:
+                resp = requests.get(url_img, headers=HEADERS_WEB, timeout=6)
+                if resp.status_code == 200:
+                    img = Image.open(BytesIO(resp.content)).convert("RGB")
+                    img.thumbnail((300, 400), Image.Resampling.LANCZOS)
+                    img = ImageOps.pad(img, (ancho_prev, alto_prev), method=Image.Resampling.LANCZOS, color="#1e1e2e", centering=(0.5, 0.5))
+                    photo = ImageTk.PhotoImage(img)
+                    self.fotos_seleccion.append(photo)
+                    lbl_thumb.config(image=photo, width=ancho_prev, height=alto_prev)
+            except:
+                pass
+
+            for widget_interactivo in (thumb_card, lbl_thumb):
+                widget_interactivo.bind("<Button-1>", lambda e, u_val=url_img: seleccionar(u_val))
+                widget_interactivo.bind("<Enter>", lambda e: thumb_card.configure(bg="#50fa7b"))
+                widget_interactivo.bind("<Leave>", lambda e: thumb_card.configure(bg="#282a36"))
+
+        top_sel.bind("<Escape>", lambda e: top_sel.destroy())
 
     def dialogo_ver_juego(self, juego_id):
         conn = sqlite3.connect(DB_FILE)
@@ -471,16 +618,17 @@ class ColeccionJuegosApp:
                     if not os.path.isabs(imagen_url):
                         ruta_abs = os.path.join(BASE_DIR, imagen_url)
                     if os.path.exists(ruta_abs):
-                        img = Image.open(ruta_abs)
+                        img = Image.open(ruta_abs).convert("RGB")
                     elif imagen_url.startswith("http"):
-                        resp = requests.get(imagen_url, timeout=5)
-                        img = Image.open(BytesIO(resp.content))
+                        resp = requests.get(imagen_url, headers=HEADERS_WEB, timeout=5)
+                        img = Image.open(BytesIO(resp.content)).convert("RGB")
                 if img is None:
                     raise ValueError()
             except:
                 img = Image.new("RGB", (200, 200), color="#44475a")
             
-            img.thumbnail((200, 200))
+            img.thumbnail((400, 400), Image.Resampling.LANCZOS)
+            img = ImageOps.pad(img, (200, 200), method=Image.Resampling.LANCZOS, color="#1e1e2e", centering=(0.5, 0.5))
             photo = ImageTk.PhotoImage(img)
             self.imagenes_cache.append(photo)
             top.after(0, lambda: lbl_img.config(image=photo, width=200, height=200))
@@ -502,7 +650,6 @@ class ColeccionJuegosApp:
         if tienda_ticket:
             tk.Label(main_box, text=f"Tienda / Ticket: {tienda_ticket}", font=("Helvetica", 9), bg="#282a36", fg="#50fa7b", wraplength=350).pack(pady=0)
 
-        # Botón para descargar el ticket adjunto si existe
         if ticket_archivo:
             ticket_btn_container = tk.Frame(main_box, bg="#8be9fd", cursor="hand2")
             ticket_btn_container.pack(pady=4)
@@ -572,11 +719,40 @@ class ColeccionJuegosApp:
         entry_barras = tk.Entry(main_box, font=("Helvetica", 10), bg="#44475a", fg="white", insertbackground="white", relief="flat")
         entry_barras.pack(fill="x", ipady=2)
 
+        def autocompletar_por_nombre():
+            titulo_ingresado = entry_titulo.get().strip()
+            codigo_b = entry_barras.get().strip()
+            
+            titulo_encontrado = titulo_ingresado
+            candidatas = []
+
+            # 1. Búsqueda por Código de barras por separado (si existe)
+            if codigo_b:
+                t_auto, img_auto = consultar_api_codigo_barras(codigo_b)
+                if t_auto and not titulo_encontrado:
+                    titulo_encontrado = t_auto
+                if img_auto:
+                    candidatas.append(img_auto)
+
+            # 2. Búsqueda por Nombre por separado (si existe)
+            if titulo_ingresado:
+                candidatas_nombre = buscar_candidatas_por_nombre(titulo_ingresado)
+                for img in candidatas_nombre:
+                    if img not in candidatas:
+                        candidatas.append(img)
+
+            if candidatas:
+                self.abrir_ventana_seleccion_caratula(candidatas, entry_img, entry_titulo, titulo_encontrado)
+            else:
+                messagebox.showwarning("No encontrado", "No se han encontrado carátulas válidas con ese nombre o código.")
+
+        btn_auto = tk.Button(main_box, text="🔍 Buscar Portada Automáticamente", command=autocompletar_por_nombre, bg="#50fa7b", fg="#282a36", font=("Helvetica", 9, "bold"), relief="flat", pady=3)
+        btn_auto.pack(fill="x", pady=(4, 4))
+
         tk.Label(main_box, text="Tienda de Compra -- Nº Ticket (Opcional):", bg="#282a36", fg="white", font=("Helvetica", 9, "bold")).pack(anchor="w", pady=(4, 1))
         entry_tienda = tk.Entry(main_box, font=("Helvetica", 10), bg="#44475a", fg="white", insertbackground="white", relief="flat")
         entry_tienda.pack(fill="x", ipady=2)
 
-        # Campo Ticket (Archivo adjunto)
         tk.Label(main_box, text="Archivo de Ticket (Opcional):", bg="#282a36", fg="white", font=("Helvetica", 9, "bold")).pack(anchor="w", pady=(4, 1))
         ticket_row_frame = tk.Frame(main_box, bg="#282a36")
         ticket_row_frame.pack(fill="x")
@@ -642,7 +818,6 @@ class ColeccionJuegosApp:
                 messagebox.showerror("Faltan datos", "El nombre y la plataforma son obligatorios.")
                 return
 
-            # Guardar archivo de ticket localmente
             ticket_local = ""
             if ticket_input and os.path.exists(ticket_input):
                 ticket_local = guardar_ticket_desde_archivo(ticket_input)
@@ -653,17 +828,6 @@ class ColeccionJuegosApp:
                     imagen_local = guardar_imagen_desde_archivo(img_input)
                 else:
                     imagen_local = descargar_y_guardar_imagen(img_input)
-            else:
-                try:
-                    busqueda_url = f"https://api.rawg.io/api/games?key=67554f67623945d8b8398e0e71363e77&search={titulo}"
-                    resp = requests.get(busqueda_url, timeout=4)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        if data.get("results"):
-                            url_web = data["results"][0].get("background_image", "")
-                            imagen_local = descargar_y_guardar_imagen(url_web)
-                except:
-                    pass
 
             conn = sqlite3.connect(DB_FILE)
             c = conn.cursor()
@@ -739,12 +903,41 @@ class ColeccionJuegosApp:
         entry_barras.insert(0, barras_ant if barras_ant else "")
         entry_barras.pack(fill="x", ipady=2)
 
+        def autocompletar_por_nombre():
+            titulo_ingresado = entry_titulo.get().strip()
+            codigo_b = entry_barras.get().strip()
+            
+            titulo_encontrado = titulo_ingresado
+            candidatas = []
+
+            # 1. Búsqueda por Código de barras por separado (si existe)
+            if codigo_b:
+                t_auto, img_auto = consultar_api_codigo_barras(codigo_b)
+                if t_auto and not titulo_encontrado:
+                    titulo_encontrado = t_auto
+                if img_auto:
+                    candidatas.append(img_auto)
+
+            # 2. Búsqueda por Nombre por separado (si existe)
+            if titulo_ingresado:
+                candidatas_nombre = buscar_candidatas_por_nombre(titulo_ingresado)
+                for img in candidatas_nombre:
+                    if img not in candidatas:
+                        candidatas.append(img)
+
+            if candidatas:
+                self.abrir_ventana_seleccion_caratula(candidatas, entry_img, entry_titulo, titulo_encontrado)
+            else:
+                messagebox.showwarning("No encontrado", "No se han encontrado carátulas válidas con ese nombre o código.")
+
+        btn_auto = tk.Button(main_box, text="🔍 Buscar Portada Automáticamente", command=autocompletar_por_nombre, bg="#50fa7b", fg="#282a36", font=("Helvetica", 9, "bold"), relief="flat", pady=3)
+        btn_auto.pack(fill="x", pady=(4, 4))
+
         tk.Label(main_box, text="Tienda de Compra -- Nº Ticket (Opcional):", bg="#282a36", fg="white", font=("Helvetica", 9, "bold")).pack(anchor="w", pady=(4, 1))
         entry_tienda = tk.Entry(main_box, font=("Helvetica", 10), bg="#44475a", fg="white", insertbackground="white", relief="flat")
         entry_tienda.insert(0, tienda_ant if tienda_ant else "")
         entry_tienda.pack(fill="x", ipady=2)
 
-        # Archivo de Ticket
         tk.Label(main_box, text="Archivo de Ticket (Opcional):", bg="#282a36", fg="white", font=("Helvetica", 9, "bold")).pack(anchor="w", pady=(4, 1))
         ticket_row_frame = tk.Frame(main_box, bg="#282a36")
         ticket_row_frame.pack(fill="x")
@@ -813,7 +1006,6 @@ class ColeccionJuegosApp:
                 messagebox.showerror("Faltan datos", "El nombre y la plataforma son obligatorios.")
                 return
 
-            # Gestionar archivo de ticket
             ticket_local = ticket_ant
             if ticket_input != ticket_ant:
                 if os.path.exists(ticket_input):
@@ -824,7 +1016,6 @@ class ColeccionJuegosApp:
                 if ticket_local != ticket_ant:
                     eliminar_archivo_antiguo_si_procede(ticket_ant, "ticket_archivo")
 
-            # Gestionar carátula
             imagen_local = img_ant
             if img_input != img_ant:
                 if os.path.exists(img_input):
@@ -901,15 +1092,15 @@ class ColeccionJuegosApp:
             fila = idx // columnas
             col = idx % columnas
 
-            card = tk.Frame(self.scrollable_frame, bg="#282a36", width=210, height=330, padx=8, pady=8, highlightbackground="#44475a", highlightthickness=1)
+            card = tk.Frame(self.scrollable_frame, bg="#282a36", width=220, height=360, padx=8, pady=8, highlightbackground="#44475a", highlightthickness=1)
             card.grid(row=fila, column=col, padx=12, pady=12, sticky="n")
             card.pack_propagate(False)
 
-            img_label = tk.Label(card, bg="#1e1e2e", width=140, height=130)
-            img_label.pack(pady=(0, 4))
+            img_label = tk.Label(card, bg="#1e1e2e", width=170, height=205)
+            img_label.pack(pady=(2, 6))
             self.cargar_imagen_async(imagen_url, img_label)
 
-            lbl_titulo = tk.Label(card, text=titulo, font=("Helvetica", 10, "bold"), bg="#282a36", fg="#f8f8f2", wraplength=190, justify="center")
+            lbl_titulo = tk.Label(card, text=titulo, font=("Helvetica", 10, "bold"), bg="#282a36", fg="#f8f8f2", wraplength=200, justify="center")
             lbl_titulo.pack()
 
             plat_str = f"{plataforma} • " if plataforma else ""
@@ -962,28 +1153,31 @@ class ColeccionJuegosApp:
 
     def cargar_imagen_async(self, url_o_ruta, label):
         def tarea():
+            img = None
             try:
-                img = None
                 if url_o_ruta:
                     ruta_absoluta = url_o_ruta
                     if not os.path.isabs(url_o_ruta):
                         ruta_absoluta = os.path.join(BASE_DIR, url_o_ruta)
                     
                     if os.path.exists(ruta_absoluta):
-                        img = Image.open(ruta_absoluta)
+                        img = Image.open(ruta_absoluta).convert("RGB")
                     elif url_o_ruta.startswith("http"):
-                        resp = requests.get(url_o_ruta, timeout=5)
-                        img = Image.open(BytesIO(resp.content))
+                        resp = requests.get(url_o_ruta, headers=HEADERS_WEB, timeout=6)
+                        if resp.status_code == 200:
+                            img = Image.open(BytesIO(resp.content)).convert("RGB")
                 
-                if img is None:
-                    raise ValueError("Sin imagen válida")
+                if img is not None:
+                    img.thumbnail((300, 400), Image.Resampling.LANCZOS)
+                    img = ImageOps.pad(img, (170, 205), method=Image.Resampling.LANCZOS, color="#1e1e2e", centering=(0.5, 0.5))
+                else:
+                    raise ValueError()
             except Exception:
-                img = Image.new("RGB", (130, 130), color="#44475a")
+                img = Image.new("RGB", (170, 205), color="#383a59")
 
-            img.thumbnail((130, 130))
             photo = ImageTk.PhotoImage(img)
             self.imagenes_cache.append(photo)
-            self.root.after(0, lambda: label.config(image=photo, width=130, height=130))
+            self.root.after(0, lambda: label.config(image=photo, width=170, height=205))
 
         threading.Thread(target=tarea, daemon=True).start()
 
