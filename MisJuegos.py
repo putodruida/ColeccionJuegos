@@ -64,6 +64,15 @@ LISTA_EDICIONES = [
     "Solo Steelbook",
 ]
 
+LISTA_CAJAS = [
+    "Plástico",
+    "Steelbook",
+    "Cartón",
+    "Caja Cartuchos",
+    "Caja Grande",
+    "Other",
+]
+
 
 def init_db():
   conn = sqlite3.connect(DB_FILE)
@@ -80,7 +89,9 @@ def init_db():
             ticket_archivo TEXT,
             completo INTEGER,
             precio INTEGER,
-            imagen_url TEXT
+            imagen_url TEXT,
+            discos TEXT,
+            tipo_caja TEXT
         )
     """)
   conn.commit()
@@ -88,23 +99,20 @@ def init_db():
 
 
 def actualizar_estructura_db():
-  try:
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("ALTER TABLE juegos ADD COLUMN codigo_barras TEXT")
-    conn.commit()
-    conn.close()
-  except Exception:
-    pass
-
-  try:
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("ALTER TABLE juegos ADD COLUMN ticket_archivo TEXT")
-    conn.commit()
-    conn.close()
-  except Exception:
-    pass
+  for col, tipo in [
+      ("codigo_barras", "TEXT"),
+      ("ticket_archivo", "TEXT"),
+      ("discos", "TEXT"),
+      ("tipo_caja", "TEXT"),
+  ]:
+    try:
+      conn = sqlite3.connect(DB_FILE)
+      c = conn.cursor()
+      c.execute(f"ALTER TABLE juegos ADD COLUMN {col} {tipo}")
+      conn.commit()
+      conn.close()
+    except Exception:
+      pass
 
 
 def guardar_archivo_local(ruta_origen, carpeta_destino):
@@ -290,11 +298,14 @@ class ColeccionJuegosApp:
     self.imagenes_cache = []
     self.plataforma_activa = "TODAS"
     self._resize_timer = None
+    self._scroll_job = None
 
     self.crear_interfaz()
     self.cargar_plataformas_y_juegos()
 
-  def forzar_ventana_al_frente(self, top):
+  def configurar_ventana_modal(self, top):
+    top.transient(self.root)
+    top.grab_set()
     top.lift()
     top.attributes("-topmost", True)
     top.after(100, lambda: top.attributes("-topmost", False))
@@ -302,24 +313,47 @@ class ColeccionJuegosApp:
 
   def _on_mouse_wheel(self, event):
     try:
-      # Solo hacer scroll en la lista principal si el puntero está sobre la ventana principal
       if event.widget.winfo_toplevel() != self.root:
         return
-
-      # Comprobar si hay contenido suficiente para hacer scroll
       if self.canvas.yview() == (0.0, 1.0):
         return
 
+      # Control de desplazamiento suave y natural por unidades reducidas
       if sys.platform == "darwin":
-        # En macOS, delta puede ser pequeño (1 o -1 con trackpad) o mayor con rueda
-        paso = -1 * event.delta
-        if paso == 0:
-          paso = -1 if event.delta > 0 else 1
-        self.canvas.yview_scroll(int(paso), "units")
+        # En Mac el delta suele ser pequeño por evento; ajustamos divisor o limitamos
+        paso = event.delta
+        if abs(paso) > 20:
+          paso = paso / 12  # Suaviza saltos bruscos
+        self.canvas.yview_scroll(int(-1 * paso), "units")
       else:
-        self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        delta = event.delta
+        if delta == 0 and hasattr(event, "num"):
+          delta = -120 if event.num == 4 else 120
+        # En Windows evitamos saltos gigantescos limitando elidades a +1 o -1 por evento de rueda
+        unidades = -1 if delta > 0 else 1
+        self.canvas.yview_scroll(unidades, "units")
     except Exception:
       pass
+
+  def empezar_scroll_continuo(self, direccion):
+    self.detener_scroll_continuo()
+
+    def repetir():
+      try:
+        self.canvas.yview_scroll(direccion, "units")
+        self._scroll_job = self.root.after(40, repetir)
+      except Exception:
+        pass
+
+    repetir()
+
+  def detener_scroll_continuo(self, event=None):
+    if self._scroll_job:
+      try:
+        self.root.after_cancel(self._scroll_job)
+      except Exception:
+        pass
+      self._scroll_job = None
 
   def exportar_datos(self):
     archivo_destino = filedialog.asksaveasfilename(
@@ -386,7 +420,7 @@ class ColeccionJuegosApp:
     top_frame = tk.Frame(self.root, bg="#282a36", pady=12, padx=15)
     top_frame.pack(fill="x")
 
-    btn_agregar_container = tk.Frame(top_frame, bg="#50fa7b", cursor="hand2")
+    btn_agregar_container = tk.Frame(top_frame, bg="#50fa7b")
     btn_agregar_container.pack(side="left")
     lbl_btn_agregar = tk.Label(
         btn_agregar_container,
@@ -396,7 +430,6 @@ class ColeccionJuegosApp:
         font=("Helvetica", 11, "bold"),
         padx=12,
         pady=6,
-        cursor="hand2",
     )
     lbl_btn_agregar.pack()
     lbl_btn_agregar.bind(
@@ -454,7 +487,7 @@ class ColeccionJuegosApp:
     footer_right_frame = tk.Frame(self.footer_frame, bg="#282a36")
     footer_right_frame.pack(side="right")
 
-    btn_exp_container = tk.Frame(footer_right_frame, bg="#8be9fd", cursor="hand2")
+    btn_exp_container = tk.Frame(footer_right_frame, bg="#8be9fd")
     btn_exp_container.pack(side="left", padx=4)
     lbl_exp = tk.Label(
         btn_exp_container,
@@ -464,7 +497,6 @@ class ColeccionJuegosApp:
         font=("Helvetica", 9, "bold"),
         padx=10,
         pady=4,
-        cursor="hand2",
     )
     lbl_exp.pack()
     lbl_exp.bind("<Button-1>", lambda e: self.exportar_datos())
@@ -475,7 +507,7 @@ class ColeccionJuegosApp:
         "<Leave>", lambda e: btn_exp_container.configure(bg="#8be9fd")
     )
 
-    btn_imp_container = tk.Frame(footer_right_frame, bg="#ffb86c", cursor="hand2")
+    btn_imp_container = tk.Frame(footer_right_frame, bg="#ffb86c")
     btn_imp_container.pack(side="left", padx=4)
     lbl_imp = tk.Label(
         btn_imp_container,
@@ -485,7 +517,6 @@ class ColeccionJuegosApp:
         font=("Helvetica", 9, "bold"),
         padx=10,
         pady=4,
-        cursor="hand2",
     )
     lbl_imp.pack()
     lbl_imp.bind("<Button-1>", lambda e: self.importar_datos())
@@ -499,12 +530,46 @@ class ColeccionJuegosApp:
     main_container = tk.Frame(self.root, bg="#1e1e2e")
     main_container.pack(fill="both", expand=True, padx=15, pady=15)
 
+    scroll_control_frame = tk.Frame(main_container, bg="#1e1e2e")
+    scroll_control_frame.pack(side="right", fill="y", padx=(5, 0))
+
+    btn_subir = tk.Button(
+        scroll_control_frame,
+        text="▲",
+        bg="#f8f8f2",
+        fg="#000000",
+        font=("Helvetica", 8, "bold"),
+        relief="flat",
+        padx=4,
+        pady=2,
+    )
+    btn_subir.pack(side="top", fill="x")
+    btn_subir.bind(
+        "<ButtonPress-1>", lambda e: self.empezar_scroll_continuo(-1)
+    )
+    btn_subir.bind("<ButtonRelease-1>", self.detener_scroll_continuo)
+
+    btn_bajar = tk.Button(
+        scroll_control_frame,
+        text="▼",
+        bg="#f8f8f2",
+        fg="#000000",
+        font=("Helvetica", 8, "bold"),
+        relief="flat",
+        padx=4,
+        pady=2,
+    )
+    btn_bajar.pack(side="bottom", fill="x")
+    btn_bajar.bind("<ButtonPress-1>", lambda e: self.empezar_scroll_continuo(1))
+    btn_bajar.bind("<ButtonRelease-1>", self.detener_scroll_continuo)
+
     self.canvas = tk.Canvas(main_container, bg="#1e1e2e", highlightthickness=0)
     scrollbar = ttk.Scrollbar(
-        main_container, orient="vertical", command=self.canvas.yview
+        scroll_control_frame, orient="vertical", command=self.canvas.yview
     )
-    self.scrollable_frame = tk.Frame(self.canvas, bg="#1e1e2e")
+    scrollbar.pack(side="top", fill="y", expand=True, pady=2)
 
+    self.scrollable_frame = tk.Frame(self.canvas, bg="#1e1e2e")
     self.scrollable_frame.bind(
         "<Configure>",
         lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")),
@@ -516,13 +581,9 @@ class ColeccionJuegosApp:
     self.canvas.configure(yscrollcommand=scrollbar.set)
 
     self.canvas.pack(side="left", fill="both", expand=True)
-    scrollbar.pack(side="right", fill="y")
 
     self.canvas.bind("<Configure>", self.on_canvas_configure)
-
-    # Vincular rueda del ratón / trackpad globalmente sobre la ventana principal
     self.root.bind_all("<MouseWheel>", self._on_mouse_wheel)
-    # Soporte extra para Linux (rueda arriba/abajo)
     self.root.bind_all(
         "<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units")
     )
@@ -639,7 +700,6 @@ class ColeccionJuegosApp:
           font=("Helvetica", 9, "bold"),
           padx=12,
           pady=6,
-          cursor="hand2",
       )
       lbl_tab.bind(
           "<Button-1>", lambda e, p=plat: self.cambiar_plataforma(p)
@@ -688,6 +748,34 @@ class ColeccionJuegosApp:
     combo_ed.bind("<<ComboboxSelected>>", al_cambiar_edicion)
     al_cambiar_edicion()
 
+  def copiar_al_portapapeles_con_popup(self, texto, widget_referencia):
+    self.root.clipboard_clear()
+    self.root.clipboard_append(texto)
+
+    popup = tk.Toplevel(self.root)
+    popup.overrideredirect(True)
+    popup.configure(bg="#50fa7b")
+
+    lbl_pop = tk.Label(
+        popup,
+        text=" ¡Copiado! ",
+        bg="#50fa7b",
+        fg="#282a36",
+        font=("Helvetica", 8, "bold"),
+        padx=4,
+        pady=1,
+    )
+    lbl_pop.pack()
+
+    try:
+      x = widget_referencia.winfo_rootx()
+      y = widget_referencia.winfo_rooty() + widget_referencia.winfo_height() + 2
+      popup.geometry(f"+{x}+{y}")
+    except Exception:
+      pass
+
+    popup.after(1200, popup.destroy)
+
   def descargar_copia_ticket(self, ticket_archivo):
     if not ticket_archivo:
       return
@@ -731,8 +819,7 @@ class ColeccionJuegosApp:
     top_sel.title("Seleccionar Carátula Correcta")
     top_sel.geometry("720x560")
     top_sel.configure(bg="#282a36")
-    top_sel.grab_set()
-    self.forzar_ventana_al_frente(top_sel)
+    self.configurar_ventana_modal(top_sel)
 
     tk.Label(
         top_sel,
@@ -786,7 +873,6 @@ class ColeccionJuegosApp:
           pady=6,
           highlightbackground="#44475a",
           highlightthickness=1,
-          cursor="hand2",
       )
       thumb_card.grid(row=fila, column=col, padx=12, pady=12)
 
@@ -826,13 +912,14 @@ class ColeccionJuegosApp:
 
     top_sel.bind("<Escape>", lambda e: top_sel.destroy())
 
+  # --- MODAL DETALLES ---
   def dialogo_ver_juego(self, juego_id):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
         "SELECT titulo, plataforma, edicion, codigo, codigo_barras,"
-        " tienda_ticket, ticket_archivo, completo, precio, imagen_url FROM"
-        " juegos WHERE id = ?",
+        " tienda_ticket, ticket_archivo, completo, precio, imagen_url, discos,"
+        " tipo_caja FROM juegos WHERE id = ?",
         (juego_id,),
     )
     row = c.fetchone()
@@ -852,22 +939,32 @@ class ColeccionJuegosApp:
         completo,
         precio,
         imagen_url,
+        discos,
+        tipo_caja,
     ) = row
 
     top = tk.Toplevel(self.root)
     top.title(f"Detalles: {titulo}")
     top.resizable(False, False)
     top.configure(bg="#282a36")
-    top.grab_set()
-    self.forzar_ventana_al_frente(top)
-
+    self.configurar_ventana_modal(top)
     top.bind("<Escape>", lambda e: top.destroy())
 
-    main_box = tk.Frame(top, bg="#282a36", padx=15, pady=10)
+    main_box = tk.Frame(top, bg="#282a36", padx=20, pady=15)
     main_box.pack(fill="both", expand=True)
 
-    lbl_img = tk.Label(main_box, bg="#1e1e2e", width=200, height=200)
-    lbl_img.pack(pady=(0, 6))
+    columns_frame = tk.Frame(main_box, bg="#282a36")
+    columns_frame.pack(fill="both", expand=True)
+
+    left_col = tk.Frame(columns_frame, bg="#282a36", padx=10)
+    left_col.pack(side="left", fill="y", anchor="n")
+
+    right_col = tk.Frame(columns_frame, bg="#282a36", padx=15, pady=5)
+    right_col.pack(side="left", fill="both", expand=True, anchor="n")
+
+    # --- Columna Izquierda ---
+    lbl_img = tk.Label(left_col, bg="#1e1e2e", width=190, height=230)
+    lbl_img.pack(pady=(0, 8))
 
     def cargar_img_grande():
       try:
@@ -884,79 +981,143 @@ class ColeccionJuegosApp:
         if img is None:
           raise ValueError()
       except:
-        img = Image.new("RGB", (200, 200), color="#44475a")
+        img = Image.new("RGB", (190, 230), color="#44475a")
 
-      img.thumbnail((400, 400), Image.Resampling.LANCZOS)
+      img.thumbnail((350, 450), Image.Resampling.LANCZOS)
       img = ImageOps.pad(
           img,
-          (200, 200),
+          (190, 230),
           method=Image.Resampling.LANCZOS,
           color="#1e1e2e",
           centering=(0.5, 0.5),
       )
       photo = ImageTk.PhotoImage(img)
       self.imagenes_cache.append(photo)
-      top.after(0, lambda: lbl_img.config(image=photo, width=200, height=200))
+      top.after(0, lambda: lbl_img.config(image=photo, width=190, height=230))
 
     threading.Thread(target=cargar_img_grande, daemon=True).start()
 
     tk.Label(
-        main_box,
+        left_col,
         text=titulo,
-        font=("Helvetica", 12, "bold"),
+        font=("Helvetica", 11, "bold"),
         bg="#282a36",
         fg="#f8f8f2",
-        wraplength=350,
+        wraplength=210,
         justify="center",
-    ).pack(pady=1)
+    ).pack(pady=2)
 
     plat_txt = plataforma if plataforma else "N/A"
     tk.Label(
-        main_box,
-        text=f"Plataforma: {plat_txt}",
-        font=("Helvetica", 9),
+        left_col,
+        text=f"PLATAFORMA: {plat_txt}",
+        font=("Helvetica", 9, "bold"),
         bg="#282a36",
         fg="#bd93f9",
-    ).pack(pady=0)
+    ).pack(anchor="w", pady=1)
     tk.Label(
-        main_box,
-        text=f"Edición: {edicion}",
-        font=("Helvetica", 9),
+        left_col,
+        text=f"EDICIÓN: {edicion}",
+        font=("Helvetica", 9, "bold"),
         bg="#282a36",
         fg="#bd93f9",
-    ).pack(pady=0)
+    ).pack(anchor="w", pady=1)
+
+    # --- Columna Derecha (DETALLES COMPLETOS) ---
+    tk.Label(
+        right_col,
+        text="DETALLES COMPLETOS",
+        font=("Helvetica", 10, "bold"),
+        bg="#282a36",
+        fg="#ff79c6",
+    ).pack(anchor="w", pady=(2, 8))
+
+    if discos:
+      tk.Label(
+          right_col,
+          text=f"Nº DE DISCOS: {discos}",
+          font=("Helvetica", 9, "bold"),
+          bg="#282a36",
+          fg="#ffffff",
+      ).pack(anchor="w", pady=2)
+
+    if tipo_caja:
+      tk.Label(
+          right_col,
+          text=f"CAJA: {tipo_caja}",
+          font=("Helvetica", 9, "bold"),
+          bg="#282a36",
+          fg="#ffffff",
+      ).pack(anchor="w", pady=2)
 
     if codigo:
       tk.Label(
-          main_box,
-          text=f"Código de juego: {codigo}",
-          font=("Helvetica", 9),
+          right_col,
+          text=f"CÓDIGO DE JUEGO: {codigo}",
+          font=("Helvetica", 9, "bold"),
           bg="#282a36",
           fg="#8be9fd",
-      ).pack(pady=0)
+      ).pack(anchor="w", pady=2)
 
     if codigo_barras:
+      row_barras = tk.Frame(right_col, bg="#282a36")
+      row_barras.pack(anchor="w", pady=2, fill="x")
       tk.Label(
-          main_box,
-          text=f"Código de barras: {codigo_barras}",
-          font=("Helvetica", 9),
-          bg="#282a36",
-          fg="#8be9fd",
-      ).pack(pady=0)
-
-    if tienda_ticket:
-      tk.Label(
-          main_box,
-          text=f"Tienda / Ticket: {tienda_ticket}",
-          font=("Helvetica", 9),
+          row_barras,
+          text=f"CÓDIGO DE BARRAS: {codigo_barras}",
+          font=("Helvetica", 9, "bold"),
           bg="#282a36",
           fg="#50fa7b",
-          wraplength=350,
-      ).pack(pady=0)
+          wraplength=200,
+          justify="left",
+      ).pack(side="left")
+
+      lbl_copy_barras = tk.Label(
+          row_barras,
+          text="📋",
+          font=("Helvetica", 9, "bold"),
+          bg="#282a36",
+          fg="#f8f8f2",
+      )
+      lbl_copy_barras.pack(side="left", padx=(6, 0))
+      lbl_copy_barras.bind(
+          "<Button-1>",
+          lambda e, t=codigo_barras, w=lbl_copy_barras: (
+              self.copiar_al_portapapeles_con_popup(t, w)
+          ),
+      )
+
+    if tienda_ticket:
+      row_tienda = tk.Frame(right_col, bg="#282a36")
+      row_tienda.pack(anchor="w", pady=2, fill="x")
+      tk.Label(
+          row_tienda,
+          text=f"TIENDA / TICKET: {tienda_ticket}",
+          font=("Helvetica", 9, "bold"),
+          bg="#282a36",
+          fg="#50fa7b",
+          wraplength=200,
+          justify="left",
+      ).pack(side="left")
+
+      lbl_copy_tienda = tk.Label(
+          row_tienda,
+          text="📋",
+          font=("Helvetica", 9, "bold"),
+          bg="#282a36",
+          fg="#f8f8f2",
+      )
+      lbl_copy_tienda.pack(side="left", padx=(6, 0))
+      lbl_copy_tienda.bind(
+          "<Button-1>",
+          lambda e, t=tienda_ticket, w=lbl_copy_tienda: (
+              self.copiar_al_portapapeles_con_popup(t, w)
+          ),
+      )
 
     if ticket_archivo:
-      ticket_btn_container = tk.Frame(main_box, bg="#8be9fd", cursor="hand2")
-      ticket_btn_container.pack(pady=4)
+      ticket_btn_container = tk.Frame(right_col, bg="#8be9fd")
+      ticket_btn_container.pack(anchor="w", pady=4)
       lbl_ticket_descarga = tk.Label(
           ticket_btn_container,
           text="📥 Descargar Copia de Ticket",
@@ -965,7 +1126,6 @@ class ColeccionJuegosApp:
           font=("Helvetica", 8, "bold"),
           padx=10,
           pady=4,
-          cursor="hand2",
       )
       lbl_ticket_descarga.pack()
       for w in (ticket_btn_container, lbl_ticket_descarga):
@@ -991,22 +1151,23 @@ class ColeccionJuegosApp:
       col_st = "#50fa7b" if completo else "#ffb86c"
 
     tk.Label(
-        main_box,
-        text=f"Estado: {estado_txt}",
+        right_col,
+        text=f"ESTADO: {estado_txt}",
         font=("Helvetica", 9, "bold"),
         bg="#282a36",
         fg=col_st,
-    ).pack(pady=1)
+    ).pack(anchor="w", pady=(12, 3))
+
     tk.Label(
-        main_box,
-        text=f"Precio Pagado: {precio} €",
+        right_col,
+        text=f"PRECIO PAGADO: {precio} €",
         font=("Helvetica", 9, "bold"),
         bg="#282a36",
         fg="#f8f8f2",
-    ).pack(pady=1)
+    ).pack(anchor="w", pady=3)
 
     edit_del_frame = tk.Frame(main_box, bg="#282a36")
-    edit_del_frame.pack(pady=(10, 5))
+    edit_del_frame.pack(pady=(12, 2))
 
     btn_edit = tk.Button(
         edit_del_frame,
@@ -1025,7 +1186,7 @@ class ColeccionJuegosApp:
     )
     btn_edit.pack(side="left", padx=5)
 
-    del_container = tk.Frame(edit_del_frame, bg="#ff5555", cursor="hand2")
+    del_container = tk.Frame(edit_del_frame, bg="#ff5555")
     del_container.pack(side="left", padx=5)
     lbl_del = tk.Label(
         del_container,
@@ -1035,7 +1196,6 @@ class ColeccionJuegosApp:
         font=("Helvetica", 9, "bold"),
         padx=12,
         pady=4,
-        cursor="hand2",
     )
     lbl_del.pack()
     lbl_del.bind(
@@ -1044,15 +1204,15 @@ class ColeccionJuegosApp:
     lbl_del.bind("<Enter>", lambda e: del_container.configure(bg="#ff7979"))
     lbl_del.bind("<Leave>", lambda e: del_container.configure(bg="#ff5555"))
 
+  # --- MODAL AÑADIR JUEGO ---
   def dialogo_agregar_juego(self):
     top = tk.Toplevel(self.root)
     top.title("Añadir Nuevo Juego")
     top.resizable(False, False)
     top.configure(bg="#282a36")
-    top.grab_set()
-    self.forzar_ventana_al_frente(top)
+    self.configurar_ventana_modal(top)
 
-    main_box = tk.Frame(top, bg="#282a36", padx=20, pady=10)
+    main_box = tk.Frame(top, bg="#282a36", padx=20, pady=15)
     main_box.pack(fill="both", expand=True)
 
     tk.Label(
@@ -1061,7 +1221,7 @@ class ColeccionJuegosApp:
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
+    ).pack(anchor="w", pady=(0, 2))
     entry_titulo = tk.Entry(
         main_box,
         font=("Helvetica", 10),
@@ -1070,199 +1230,152 @@ class ColeccionJuegosApp:
         insertbackground="white",
         relief="flat",
     )
-    entry_titulo.pack(fill="x", ipady=2)
+    entry_titulo.pack(fill="x", ipady=2, pady=(0, 10))
     entry_titulo.focus()
 
+    form_cols = tk.Frame(main_box, bg="#282a36")
+    form_cols.pack(fill="both", expand=True)
+
+    left_form = tk.Frame(form_cols, bg="#282a36", padx=5)
+    left_form.pack(side="left", fill="both", expand=True)
+
+    right_form = tk.Frame(form_cols, bg="#282a36", padx=5)
+    right_form.pack(side="right", fill="both", expand=True)
+
     tk.Label(
-        main_box,
+        left_form,
         text="Plataforma:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
+    ).pack(anchor="w", pady=(2, 1))
     combo_plat = ttk.Combobox(
-        main_box, values=LISTA_PLATAFORMAS, font=("Helvetica", 10), state="readonly"
+        left_form, values=LISTA_PLATAFORMAS, font=("Helvetica", 10), state="readonly"
     )
-    combo_plat.pack(fill="x", ipady=2)
+    combo_plat.pack(fill="x", ipady=2, pady=(0, 6))
     combo_plat.set("PS5")
 
     tk.Label(
-        main_box,
+        left_form,
         text="Edición:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
+    ).pack(anchor="w", pady=(2, 1))
     combo_ed = ttk.Combobox(
-        main_box, values=LISTA_EDICIONES, font=("Helvetica", 10), state="readonly"
+        left_form, values=LISTA_EDICIONES, font=("Helvetica", 10), state="readonly"
     )
-    combo_ed.pack(fill="x", ipady=2)
+    combo_ed.pack(fill="x", ipady=2, pady=(0, 6))
     combo_ed.set("Ed. Estándar")
 
     tk.Label(
-        main_box,
+        left_form,
         text="Código de juego (Opcional):",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
+    ).pack(anchor="w", pady=(2, 1))
     entry_codigo = tk.Entry(
-        main_box,
+        left_form,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
         insertbackground="white",
         relief="flat",
     )
-    entry_codigo.pack(fill="x", ipady=2)
+    entry_codigo.pack(fill="x", ipady=2, pady=(0, 6))
 
     tk.Label(
-        main_box,
+        left_form,
         text="Código de barras (Opcional):",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
+    ).pack(anchor="w", pady=(2, 1))
     entry_barras = tk.Entry(
-        main_box,
+        left_form,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
         insertbackground="white",
         relief="flat",
     )
-    entry_barras.pack(fill="x", ipady=2)
-
-    def autocompletar_por_nombre():
-      titulo_ingresado = entry_titulo.get().strip()
-      codigo_b = entry_barras.get().strip()
-
-      titulo_encontrado = titulo_ingresado
-      candidatas = []
-
-      if codigo_b:
-        t_auto, img_auto = consultar_api_codigo_barras(codigo_b)
-        if t_auto and not titulo_encontrado:
-          titulo_encontrado = t_auto
-        if img_auto:
-          candidatas.append(img_auto)
-
-      if titulo_ingresado:
-        candidatas_nombre = buscar_candidatas_por_nombre(titulo_ingresado)
-        for img in candidatas_nombre:
-          if img not in candidatas:
-            candidatas.append(img)
-
-      if candidatas:
-        self.abrir_ventana_seleccion_caratula(
-            candidatas, entry_img, entry_titulo, titulo_encontrado
-        )
-      else:
-        messagebox.showwarning(
-            "No encontrado",
-            "No se han encontrado carátulas válidas con ese nombre o código.",
-        )
-
-    btn_auto = tk.Button(
-        main_box,
-        text="🔍 Buscar Portada Automáticamente",
-        command=autocompletar_por_nombre,
-        bg="#50fa7b",
-        fg="#282a36",
-        font=("Helvetica", 9, "bold"),
-        relief="flat",
-        pady=3,
-    )
-    btn_auto.pack(fill="x", pady=(4, 4))
+    entry_barras.pack(fill="x", ipady=2, pady=(0, 6))
 
     tk.Label(
-        main_box,
-        text="Tienda de Compra -- Nº Ticket (Opcional):",
+        left_form,
+        text="Precio Pagado:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    entry_tienda = tk.Entry(
-        main_box,
-        font=("Helvetica", 10),
-        bg="#44475a",
-        fg="white",
-        insertbackground="white",
-        relief="flat",
-    )
-    entry_tienda.pack(fill="x", ipady=2)
-
-    tk.Label(
-        main_box,
-        text="Archivo de Ticket (Opcional):",
-        bg="#282a36",
-        fg="white",
-        font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    ticket_row_frame = tk.Frame(main_box, bg="#282a36")
-    ticket_row_frame.pack(fill="x")
-
-    entry_ticket = tk.Entry(
-        ticket_row_frame,
-        font=("Helvetica", 9),
-        bg="#44475a",
-        fg="white",
-        insertbackground="white",
-        relief="flat",
-    )
-    entry_ticket.pack(side="left", fill="x", expand=True, ipady=2)
-
-    def explorar_ticket():
-      archivo_elegido = filedialog.askopenfilename(
-          title="Seleccionar archivo de ticket",
-          filetypes=[
-              ("Todos los archivos", "*.*"),
-              ("Imágenes", "*.jpg *.jpeg *.png"),
-              ("PDF", "*.pdf"),
-          ],
-      )
-      if archivo_elegido:
-        entry_ticket.delete(0, tk.END)
-        entry_ticket.insert(0, archivo_elegido)
-
-    btn_examinar_ticket = tk.Button(
-        ticket_row_frame,
-        text="Examinar...",
-        command=explorar_ticket,
-        bg="#ffb86c",
-        fg="#282a36",
-        font=("Helvetica", 8, "bold"),
-        relief="flat",
-        padx=6,
-    )
-    btn_examinar_ticket.pack(side="right", padx=(5, 0))
-
-    tk.Label(
-        main_box,
-        text="Precio Pagado",
-        bg="#282a36",
-        fg="white",
-        font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
+    ).pack(anchor="w", pady=(2, 1))
     entry_precio = tk.Entry(
-        main_box,
+        left_form,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
         insertbackground="white",
         relief="flat",
     )
-    entry_precio.pack(fill="x", ipady=2)
+    entry_precio.pack(fill="x", ipady=2, pady=(0, 6))
 
     tk.Label(
-        main_box,
-        text="Carátula (URL o Examinar archivo):",
+        right_form,
+        text="Nº de Discos:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    img_row_frame = tk.Frame(main_box, bg="#282a36")
-    img_row_frame.pack(fill="x")
+    ).pack(anchor="w", pady=(2, 1))
+    entry_discos = tk.Entry(
+        right_form,
+        font=("Helvetica", 10),
+        bg="#44475a",
+        fg="white",
+        insertbackground="white",
+        relief="flat",
+    )
+    entry_discos.insert(0, "1")
+    entry_discos.pack(fill="x", ipady=2, pady=(0, 6))
+
+    tk.Label(
+        right_form,
+        text="Caja:",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    combo_caja = ttk.Combobox(
+        right_form, values=LISTA_CAJAS, font=("Helvetica", 10), state="readonly"
+    )
+    combo_caja.pack(fill="x", ipady=2, pady=(0, 6))
+    combo_caja.set("Plástico")
+
+    tk.Label(
+        right_form,
+        text="Tienda de Compra – Nº Ticket:",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    entry_tienda = tk.Entry(
+        right_form,
+        font=("Helvetica", 10),
+        bg="#44475a",
+        fg="white",
+        insertbackground="white",
+        relief="flat",
+    )
+    entry_tienda.pack(fill="x", ipady=2, pady=(0, 6))
+
+    tk.Label(
+        right_form,
+        text="Carátula (URL o Archivo):",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    img_row_frame = tk.Frame(right_form, bg="#282a36")
+    img_row_frame.pack(fill="x", pady=(0, 6))
 
     entry_img = tk.Entry(
         img_row_frame,
@@ -1293,249 +1406,11 @@ class ColeccionJuegosApp:
         relief="flat",
         padx=6,
     )
-    btn_examinar.pack(side="right", padx=(5, 0))
-
-    completo_var = tk.IntVar(value=1)
-    chk_completo = tk.Checkbutton(
-        main_box,
-        text=" ¿Juego completo (con caja y manual)?",
-        variable=completo_var,
-        bg="#282a36",
-        fg="#50fa7b",
-        selectcolor="#44475a",
-        font=("Helvetica", 9, "bold"),
-        activebackground="#282a36",
-        activeforeground="#50fa7b",
-    )
-    chk_completo.pack(anchor="w", pady=4)
-
-    self.configurar_comportamiento_edicion(
-        combo_ed, combo_plat, entry_codigo, entry_barras, chk_completo, completo_var
-    )
-
-    def guardar(event=None):
-      titulo = entry_titulo.get().strip()
-      edicion = combo_ed.get().strip()
-      plataforma = "" if edicion == "Solo Steelbook" else combo_plat.get().strip()
-      codigo = "" if edicion == "Solo Steelbook" else entry_codigo.get().strip()
-      codigo_barras = (
-          "" if edicion == "Solo Steelbook" else entry_barras.get().strip()
-      )
-      tienda_ticket = entry_tienda.get().strip()
-      ticket_input = entry_ticket.get().strip()
-      completo = (
-          0
-          if edicion in ("Solo Cartucho", "Solo Steelbook")
-          else completo_var.get()
-      )
-      img_input = entry_img.get().strip()
-
-      precio_txt = entry_precio.get().strip()
-      try:
-        precio = int(precio_txt) if precio_txt else 0
-      except ValueError:
-        messagebox.showerror(
-            "Error de precio",
-            "El precio debe ser un número entero (sin decimales).",
-        )
-        return
-
-      if not titulo or (edicion != "Solo Steelbook" and not plataforma):
-        messagebox.showerror(
-            "Faltan datos", "El nombre y la plataforma son obligatorios."
-        )
-        return
-
-      ticket_local = ""
-      if ticket_input and os.path.exists(ticket_input):
-        ticket_local = guardar_ticket_desde_archivo(ticket_input)
-
-      imagen_local = ""
-      if img_input:
-        if os.path.exists(img_input):
-          imagen_local = guardar_imagen_desde_archivo(img_input)
-        else:
-          imagen_local = descargar_y_guardar_imagen(img_input)
-
-      conn = sqlite3.connect(DB_FILE)
-      c = conn.cursor()
-      c.execute(
-          """INSERT INTO juegos (titulo, plataforma, edicion, codigo, codigo_barras, tienda_ticket, ticket_archivo, completo, precio, imagen_url) 
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-          (
-              titulo,
-              plataforma if plataforma else None,
-              edicion,
-              codigo if codigo else None,
-              codigo_barras if codigo_barras else None,
-              tienda_ticket,
-              ticket_local if ticket_local else None,
-              completo,
-              precio,
-              imagen_local,
-          ),
-      )
-      conn.commit()
-      conn.close()
-
-      top.destroy()
-      self.cargar_plataformas_y_juegos()
-
-    btn_guardar = tk.Button(
-        main_box,
-        text="Guardar Juego",
-        command=guardar,
-        bg="#50fa7b",
-        fg="#282a36",
-        font=("Helvetica", 10, "bold"),
-        relief="flat",
-        pady=4,
-        highlightbackground="#282a36",
-    )
-    btn_guardar.pack(fill="x", pady=(8, 2))
-
-    top.bind("<Return>", guardar)
-    top.bind("<Escape>", lambda e: top.destroy())
-    for widget in (
-        entry_titulo,
-        entry_codigo,
-        entry_barras,
-        entry_tienda,
-        entry_ticket,
-        entry_precio,
-        entry_img,
-    ):
-      widget.bind("<Return>", guardar)
-
-  def dialogo_editar_juego(self, juego_id):
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
-        "SELECT titulo, plataforma, edicion, codigo, codigo_barras,"
-        " tienda_ticket, ticket_archivo, completo, precio, imagen_url FROM"
-        " juegos WHERE id = ?",
-        (juego_id,),
-    )
-    row = c.fetchone()
-    conn.close()
-
-    if not row:
-      return
-
-    (
-        titulo_ant,
-        plat_ant,
-        ed_ant,
-        cod_ant,
-        barras_ant,
-        tienda_ant,
-        ticket_ant,
-        comp_ant,
-        precio_ant,
-        img_ant,
-    ) = row
-
-    top = tk.Toplevel(self.root)
-    top.title("Editar Juego")
-    top.resizable(False, False)
-    top.configure(bg="#282a36")
-    top.grab_set()
-    self.forzar_ventana_al_frente(top)
-
-    main_box = tk.Frame(top, bg="#282a36", padx=20, pady=10)
-    main_box.pack(fill="both", expand=True)
-
-    tk.Label(
-        main_box,
-        text="Nombre del Juego:",
-        bg="#282a36",
-        fg="white",
-        font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    entry_titulo = tk.Entry(
-        main_box,
-        font=("Helvetica", 10),
-        bg="#44475a",
-        fg="white",
-        insertbackground="white",
-        relief="flat",
-    )
-    entry_titulo.insert(0, titulo_ant)
-    entry_titulo.pack(fill="x", ipady=2)
-    entry_titulo.focus()
-
-    tk.Label(
-        main_box,
-        text="Plataforma:",
-        bg="#282a36",
-        fg="white",
-        font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    combo_plat = ttk.Combobox(
-        main_box, values=LISTA_PLATAFORMAS, font=("Helvetica", 10), state="readonly"
-    )
-    combo_plat.pack(fill="x", ipady=2)
-    if plat_ant in LISTA_PLATAFORMAS:
-      combo_plat.set(plat_ant)
-    else:
-      combo_plat.set("PS5")
-
-    tk.Label(
-        main_box,
-        text="Edición:",
-        bg="#282a36",
-        fg="white",
-        font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    combo_ed = ttk.Combobox(
-        main_box, values=LISTA_EDICIONES, font=("Helvetica", 10), state="readonly"
-    )
-    combo_ed.pack(fill="x", ipady=2)
-    if ed_ant in LISTA_EDICIONES:
-      combo_ed.set(ed_ant)
-    else:
-      combo_ed.set("Ed. Estándar")
-
-    tk.Label(
-        main_box,
-        text="Código de juego (Opcional):",
-        bg="#282a36",
-        fg="white",
-        font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    entry_codigo = tk.Entry(
-        main_box,
-        font=("Helvetica", 10),
-        bg="#44475a",
-        fg="white",
-        insertbackground="white",
-        relief="flat",
-    )
-    entry_codigo.insert(0, cod_ant if cod_ant else "")
-    entry_codigo.pack(fill="x", ipady=2)
-
-    tk.Label(
-        main_box,
-        text="Código de barras (Opcional):",
-        bg="#282a36",
-        fg="white",
-        font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    entry_barras = tk.Entry(
-        main_box,
-        font=("Helvetica", 10),
-        bg="#44475a",
-        fg="white",
-        insertbackground="white",
-        relief="flat",
-    )
-    entry_barras.insert(0, barras_ant if barras_ant else "")
-    entry_barras.pack(fill="x", ipady=2)
+    btn_examinar.pack(side="right", padx=(4, 0))
 
     def autocompletar_por_nombre():
       titulo_ingresado = entry_titulo.get().strip()
       codigo_b = entry_barras.get().strip()
-
       titulo_encontrado = titulo_ingresado
       candidatas = []
 
@@ -1570,18 +1445,159 @@ class ColeccionJuegosApp:
         fg="#282a36",
         font=("Helvetica", 9, "bold"),
         relief="flat",
-        pady=3,
+        pady=4,
     )
-    btn_auto.pack(fill="x", pady=(4, 4))
+    btn_auto.pack(fill="x", pady=(4, 8))
+
+    completo_var = tk.IntVar(value=1)
+    chk_completo = tk.Checkbutton(
+        main_box,
+        text=" ¿Juego completo (con caja y manual)?",
+        variable=completo_var,
+        bg="#282a36",
+        fg="#50fa7b",
+        selectcolor="#44475a",
+        font=("Helvetica", 9, "bold"),
+        activebackground="#282a36",
+        activeforeground="#50fa7b",
+    )
+    chk_completo.pack(pady=4)
+
+    self.configurar_comportamiento_edicion(
+        combo_ed, combo_plat, entry_codigo, entry_barras, chk_completo, completo_var
+    )
+
+    def guardar(event=None):
+      titulo = entry_titulo.get().strip()
+      edicion = combo_ed.get().strip()
+      plataforma = "" if edicion == "Solo Steelbook" else combo_plat.get().strip()
+      codigo = "" if edicion == "Solo Steelbook" else entry_codigo.get().strip()
+      codigo_barras = (
+          "" if edicion == "Solo Steelbook" else entry_barras.get().strip()
+      )
+      discos = entry_discos.get().strip() or "1"
+      tipo_caja = combo_caja.get().strip()
+      tienda_ticket = entry_tienda.get().strip()
+      completo = (
+          0
+          if edicion in ("Solo Cartucho", "Solo Steelbook")
+          else completo_var.get()
+      )
+      img_input = entry_img.get().strip()
+
+      precio_txt = entry_precio.get().strip()
+      try:
+        precio = int(precio_txt) if precio_txt else 0
+      except ValueError:
+        messagebox.showerror(
+            "Error de precio",
+            "El precio debe ser un número entero (sin decimales).",
+        )
+        return
+
+      if not titulo or (edicion != "Solo Steelbook" and not plataforma):
+        messagebox.showerror(
+            "Faltan datos", "El nombre y la plataforma son obligatorios."
+        )
+        return
+
+      imagen_local = ""
+      if img_input:
+        if os.path.exists(img_input):
+          imagen_local = guardar_imagen_desde_archivo(img_input)
+        else:
+          imagen_local = descargar_y_guardar_imagen(img_input)
+
+      conn = sqlite3.connect(DB_FILE)
+      c = conn.cursor()
+      c.execute(
+          """INSERT INTO juegos (titulo, plataforma, edicion, codigo, codigo_barras, tienda_ticket, ticket_archivo, completo, precio, imagen_url, discos, tipo_caja) 
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+          (
+              titulo,
+              plataforma if plataforma else None,
+              edicion,
+              codigo if codigo else None,
+              codigo_barras if codigo_barras else None,
+              tienda_ticket,
+              None,
+              completo,
+              precio,
+              imagen_local,
+              discos,
+              tipo_caja,
+          ),
+      )
+      conn.commit()
+      conn.close()
+
+      top.destroy()
+      self.cargar_plataformas_y_juegos()
+
+    btn_guardar = tk.Button(
+        main_box,
+        text="Guardar",
+        command=guardar,
+        bg="#50fa7b",
+        fg="#282a36",
+        font=("Helvetica", 10, "bold"),
+        relief="flat",
+        pady=6,
+        highlightbackground="#282a36",
+    )
+    btn_guardar.pack(fill="x", pady=(8, 2))
+
+    top.bind("<Return>", guardar)
+    top.bind("<Escape>", lambda e: top.destroy())
+
+  # --- MODAL EDITAR JUEGO ---
+  def dialogo_editar_juego(self, juego_id):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "SELECT titulo, plataforma, edicion, codigo, codigo_barras,"
+        " tienda_ticket, ticket_archivo, completo, precio, imagen_url, discos,"
+        " tipo_caja FROM juegos WHERE id = ?",
+        (juego_id,),
+    )
+    row = c.fetchone()
+    conn.close()
+
+    if not row:
+      return
+
+    (
+        titulo_ant,
+        plat_ant,
+        ed_ant,
+        cod_ant,
+        barras_ant,
+        tienda_ant,
+        ticket_ant,
+        comp_ant,
+        precio_ant,
+        img_ant,
+        discos_ant,
+        caja_ant,
+    ) = row
+
+    top = tk.Toplevel(self.root)
+    top.title("Editar Juego")
+    top.resizable(False, False)
+    top.configure(bg="#282a36")
+    self.configurar_ventana_modal(top)
+
+    main_box = tk.Frame(top, bg="#282a36", padx=20, pady=15)
+    main_box.pack(fill="both", expand=True)
 
     tk.Label(
         main_box,
-        text="Tienda de Compra -- Nº Ticket (Opcional):",
+        text="Nombre del Juego:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    entry_tienda = tk.Entry(
+    ).pack(anchor="w", pady=(0, 2))
+    entry_titulo = tk.Entry(
         main_box,
         font=("Helvetica", 10),
         bg="#44475a",
@@ -1589,64 +1605,96 @@ class ColeccionJuegosApp:
         insertbackground="white",
         relief="flat",
     )
-    entry_tienda.insert(0, tienda_ant if tienda_ant else "")
-    entry_tienda.pack(fill="x", ipady=2)
+    entry_titulo.insert(0, titulo_ant)
+    entry_titulo.pack(fill="x", ipady=2, pady=(0, 10))
+    entry_titulo.focus()
+
+    form_cols = tk.Frame(main_box, bg="#282a36")
+    form_cols.pack(fill="both", expand=True)
+
+    left_form = tk.Frame(form_cols, bg="#282a36", padx=5)
+    left_form.pack(side="left", fill="both", expand=True)
+
+    right_form = tk.Frame(form_cols, bg="#282a36", padx=5)
+    right_form.pack(side="right", fill="both", expand=True)
 
     tk.Label(
-        main_box,
-        text="Archivo de Ticket (Opcional):",
+        left_form,
+        text="Plataforma:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    ticket_row_frame = tk.Frame(main_box, bg="#282a36")
-    ticket_row_frame.pack(fill="x")
+    ).pack(anchor="w", pady=(2, 1))
+    combo_plat = ttk.Combobox(
+        left_form, values=LISTA_PLATAFORMAS, font=("Helvetica", 10), state="readonly"
+    )
+    combo_plat.pack(fill="x", ipady=2, pady=(0, 6))
+    if plat_ant in LISTA_PLATAFORMAS:
+      combo_plat.set(plat_ant)
+    else:
+      combo_plat.set("PS5")
 
-    entry_ticket = tk.Entry(
-        ticket_row_frame,
-        font=("Helvetica", 9),
+    tk.Label(
+        left_form,
+        text="Edición:",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    combo_ed = ttk.Combobox(
+        left_form, values=LISTA_EDICIONES, font=("Helvetica", 10), state="readonly"
+    )
+    combo_ed.pack(fill="x", ipady=2, pady=(0, 6))
+    if ed_ant in LISTA_EDICIONES:
+      combo_ed.set(ed_ant)
+    else:
+      combo_ed.set("Ed. Estándar")
+
+    tk.Label(
+        left_form,
+        text="Código de juego (Opcional):",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    entry_codigo = tk.Entry(
+        left_form,
+        font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
         insertbackground="white",
         relief="flat",
     )
-    entry_ticket.insert(0, ticket_ant if ticket_ant else "")
-    entry_ticket.pack(side="left", fill="x", expand=True, ipady=2)
-
-    def explorar_ticket():
-      archivo_elegido = filedialog.askopenfilename(
-          title="Seleccionar archivo de ticket",
-          filetypes=[
-              ("Todos los archivos", "*.*"),
-              ("Imágenes", "*.jpg *.jpeg *.png"),
-              ("PDF", "*.pdf"),
-          ],
-      )
-      if archivo_elegido:
-        entry_ticket.delete(0, tk.END)
-        entry_ticket.insert(0, archivo_elegido)
-
-    btn_examinar_ticket = tk.Button(
-        ticket_row_frame,
-        text="Examinar...",
-        command=explorar_ticket,
-        bg="#ffb86c",
-        fg="#282a36",
-        font=("Helvetica", 8, "bold"),
-        relief="flat",
-        padx=6,
-    )
-    btn_examinar_ticket.pack(side="right", padx=(5, 0))
+    entry_codigo.insert(0, cod_ant if cod_ant else "")
+    entry_codigo.pack(fill="x", ipady=2, pady=(0, 6))
 
     tk.Label(
-        main_box,
-        text="Precio Pagado",
+        left_form,
+        text="Código de barras (Opcional):",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
+    ).pack(anchor="w", pady=(2, 1))
+    entry_barras = tk.Entry(
+        left_form,
+        font=("Helvetica", 10),
+        bg="#44475a",
+        fg="white",
+        insertbackground="white",
+        relief="flat",
+    )
+    entry_barras.insert(0, barras_ant if barras_ant else "")
+    entry_barras.pack(fill="x", ipady=2, pady=(0, 6))
+
+    tk.Label(
+        left_form,
+        text="Precio Pagado:",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
     entry_precio = tk.Entry(
-        main_box,
+        left_form,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
@@ -1659,17 +1707,69 @@ class ColeccionJuegosApp:
         if precio_ant is not None and precio_ant != 0
         else "",
     )
-    entry_precio.pack(fill="x", ipady=2)
+    entry_precio.pack(fill="x", ipady=2, pady=(0, 6))
 
     tk.Label(
-        main_box,
-        text="Carátula (URL o Examinar archivo):",
+        right_form,
+        text="Nº de Discos:",
         bg="#282a36",
         fg="white",
         font=("Helvetica", 9, "bold"),
-    ).pack(anchor="w", pady=(4, 1))
-    img_row_frame = tk.Frame(main_box, bg="#282a36")
-    img_row_frame.pack(fill="x")
+    ).pack(anchor="w", pady=(2, 1))
+    entry_discos = tk.Entry(
+        right_form,
+        font=("Helvetica", 10),
+        bg="#44475a",
+        fg="white",
+        insertbackground="white",
+        relief="flat",
+    )
+    entry_discos.insert(0, discos_ant if discos_ant else "1")
+    entry_discos.pack(fill="x", ipady=2, pady=(0, 6))
+
+    tk.Label(
+        right_form,
+        text="Caja:",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    combo_caja = ttk.Combobox(
+        right_form, values=LISTA_CAJAS, font=("Helvetica", 10), state="readonly"
+    )
+    combo_caja.pack(fill="x", ipady=2, pady=(0, 6))
+    if caja_ant in LISTA_CAJAS:
+      combo_caja.set(caja_ant)
+    else:
+      combo_caja.set("Plástico")
+
+    tk.Label(
+        right_form,
+        text="Tienda de Compra – Nº Ticket:",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    entry_tienda = tk.Entry(
+        right_form,
+        font=("Helvetica", 10),
+        bg="#44475a",
+        fg="white",
+        insertbackground="white",
+        relief="flat",
+    )
+    entry_tienda.insert(0, tienda_ant if tienda_ant else "")
+    entry_tienda.pack(fill="x", ipady=2, pady=(0, 6))
+
+    tk.Label(
+        right_form,
+        text="Carátula (URL o Archivo):",
+        bg="#282a36",
+        fg="white",
+        font=("Helvetica", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 1))
+    img_row_frame = tk.Frame(right_form, bg="#282a36")
+    img_row_frame.pack(fill="x", pady=(0, 6))
 
     entry_img = tk.Entry(
         img_row_frame,
@@ -1701,7 +1801,48 @@ class ColeccionJuegosApp:
         relief="flat",
         padx=6,
     )
-    btn_examinar.pack(side="right", padx=(5, 0))
+    btn_examinar.pack(side="right", padx=(4, 0))
+
+    def autocompletar_por_nombre():
+      titulo_ingresado = entry_titulo.get().strip()
+      codigo_b = entry_barras.get().strip()
+      titulo_encontrado = titulo_ingresado
+      candidatas = []
+
+      if codigo_b:
+        t_auto, img_auto = consultar_api_codigo_barras(codigo_b)
+        if t_auto and not titulo_encontrado:
+          titulo_encontrado = t_auto
+        if img_auto:
+          candidatas.append(img_auto)
+
+      if titulo_ingresado:
+        candidatas_nombre = buscar_candidatas_por_nombre(titulo_ingresado)
+        for img in candidatas_nombre:
+          if img not in candidatas:
+            candidatas.append(img)
+
+      if candidatas:
+        self.abrir_ventana_seleccion_caratula(
+            candidatas, entry_img, entry_titulo, titulo_encontrado
+        )
+      else:
+        messagebox.showwarning(
+            "No encontrado",
+            "No se han encontrado carátulas válidas con ese nombre o código.",
+        )
+
+    btn_auto = tk.Button(
+        main_box,
+        text="🔍 Buscar Portada Automáticamente",
+        command=autocompletar_por_nombre,
+        bg="#50fa7b",
+        fg="#282a36",
+        font=("Helvetica", 9, "bold"),
+        relief="flat",
+        pady=4,
+    )
+    btn_auto.pack(fill="x", pady=(4, 8))
 
     completo_var = tk.IntVar(value=comp_ant)
     chk_completo = tk.Checkbutton(
@@ -1715,7 +1856,7 @@ class ColeccionJuegosApp:
         activebackground="#282a36",
         activeforeground="#50fa7b",
     )
-    chk_completo.pack(anchor="w", pady=4)
+    chk_completo.pack(pady=4)
 
     self.configurar_comportamiento_edicion(
         combo_ed, combo_plat, entry_codigo, entry_barras, chk_completo, completo_var
@@ -1729,8 +1870,9 @@ class ColeccionJuegosApp:
       codigo_barras = (
           "" if edicion == "Solo Steelbook" else entry_barras.get().strip()
       )
+      discos = entry_discos.get().strip() or "1"
+      tipo_caja = combo_caja.get().strip()
       tienda_ticket = entry_tienda.get().strip()
-      ticket_input = entry_ticket.get().strip()
       completo = (
           0
           if edicion in ("Solo Cartucho", "Solo Steelbook")
@@ -1754,16 +1896,6 @@ class ColeccionJuegosApp:
         )
         return
 
-      ticket_local = ticket_ant
-      if ticket_input != ticket_ant:
-        if os.path.exists(ticket_input):
-          ticket_local = guardar_ticket_desde_archivo(ticket_input)
-        else:
-          ticket_local = ticket_input
-
-        if ticket_local != ticket_ant:
-          eliminar_archivo_antiguo_si_procede(ticket_ant, "ticket_archivo")
-
       imagen_local = img_ant
       if img_input != img_ant:
         if os.path.exists(img_input):
@@ -1777,7 +1909,7 @@ class ColeccionJuegosApp:
       conn = sqlite3.connect(DB_FILE)
       c = conn.cursor()
       c.execute(
-          """UPDATE juegos SET titulo = ?, plataforma = ?, edicion = ?, codigo = ?, codigo_barras = ?, tienda_ticket = ?, ticket_archivo = ?, completo = ?, precio = ?, imagen_url = ?
+          """UPDATE juegos SET titulo = ?, plataforma = ?, edicion = ?, codigo = ?, codigo_barras = ?, tienda_ticket = ?, completo = ?, precio = ?, imagen_url = ?, discos = ?, tipo_caja = ?
                          WHERE id = ?""",
           (
               titulo,
@@ -1786,10 +1918,11 @@ class ColeccionJuegosApp:
               codigo if codigo else None,
               codigo_barras if codigo_barras else None,
               tienda_ticket,
-              ticket_local if ticket_local else None,
               completo,
               precio,
               imagen_local,
+              discos,
+              tipo_caja,
               juego_id,
           ),
       )
@@ -1801,29 +1934,19 @@ class ColeccionJuegosApp:
 
     btn_guardar = tk.Button(
         main_box,
-        text="Guardar Cambios",
+        text="Guardar",
         command=guardar_cambios,
         bg="#50fa7b",
         fg="#282a36",
         font=("Helvetica", 10, "bold"),
         relief="flat",
-        pady=4,
+        pady=6,
         highlightbackground="#282a36",
     )
     btn_guardar.pack(fill="x", pady=(8, 2))
 
     top.bind("<Return>", guardar_cambios)
     top.bind("<Escape>", lambda e: top.destroy())
-    for widget in (
-        entry_titulo,
-        entry_codigo,
-        entry_barras,
-        entry_tienda,
-        entry_ticket,
-        entry_precio,
-        entry_img,
-    ):
-      widget.bind("<Return>", guardar_cambios)
 
   def cargar_plataformas_y_juegos(self):
     self.actualizar_pestanas_plataformas()
@@ -1916,7 +2039,7 @@ class ColeccionJuegosApp:
           self.scrollable_frame,
           bg="#282a36",
           width=220,
-          height=410,
+          height=365,
           padx=8,
           pady=8,
           highlightbackground="#44475a",
@@ -1926,20 +2049,38 @@ class ColeccionJuegosApp:
       card.pack_propagate(False)
 
       img_label = tk.Label(card, bg="#1e1e2e", width=170, height=205)
-      img_label.pack(pady=(2, 6))
+      img_label.pack(pady=(2, 4))
       self.cargar_imagen_async(imagen_url, img_label)
 
-      text_container = tk.Frame(card, bg="#282a36", height=85)
-      text_container.pack(fill="x", pady=2)
+      text_container = tk.Frame(card, bg="#282a36", height=38)
+      text_container.pack(fill="x", pady=1)
       text_container.pack_propagate(False)
+
+      titulo_mostrar = titulo
+      if len(titulo) > 28:
+        palabras = titulo.split()
+        linea1 = ""
+        linea2 = ""
+        for palabra in palabras:
+          if len(linea1 + " " + palabra) <= 18 and not linea2:
+            linea1 = (linea1 + " " + palabra).strip()
+          else:
+            if len(linea2 + " " + palabra) <= 15:
+              linea2 = (linea2 + " " + palabra).strip()
+            else:
+              linea2 = linea2[:12].strip() + "..."
+              break
+        if linea2:
+          titulo_mostrar = f"{linea1}\n{linea2}"
+        else:
+          titulo_mostrar = linea1
 
       lbl_titulo = tk.Label(
           text_container,
-          text=titulo,
+          text=titulo_mostrar,
           font=("Helvetica", 9, "bold"),
           bg="#282a36",
           fg="#f8f8f2",
-          wraplength=200,
           justify="center",
       )
       lbl_titulo.pack(anchor="n")
@@ -1972,12 +2113,12 @@ class ColeccionJuegosApp:
           bg="#282a36",
           fg=color_estado,
       )
-      lbl_estado.pack(pady=2)
+      lbl_estado.pack(pady=1)
 
       bottom_actions = tk.Frame(card, bg="#282a36")
-      bottom_actions.pack(side="bottom", fill="x", pady=(0, 2))
+      bottom_actions.pack(side="bottom", fill="x", pady=(2, 0))
 
-      ver_container = tk.Frame(bottom_actions, bg="#50fa7b", cursor="hand2")
+      ver_container = tk.Frame(bottom_actions, bg="#50fa7b")
       ver_container.pack(fill="x", padx=4)
       lbl_ver = tk.Label(
           ver_container,
@@ -1985,8 +2126,7 @@ class ColeccionJuegosApp:
           bg="#50fa7b",
           fg="#282a36",
           font=("Helvetica", 9, "bold"),
-          pady=6,
-          cursor="hand2",
+          pady=5,
       )
       lbl_ver.pack(fill="both", expand=True)
 
