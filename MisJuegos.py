@@ -1094,57 +1094,49 @@ class ColeccionJuegosApp:
           ),
       )
 
-    if tienda_ticket:
+    if tienda_ticket or ticket_archivo:
       row_tienda = tk.Frame(right_col, bg="#282a36")
       row_tienda.pack(anchor="w", pady=2, fill="x")
+      
+      texto_tienda_mostrar = f"TIENDA / TICKET: {tienda_ticket}" if tienda_ticket else "TICKET ASOCIADO:"
       tk.Label(
           row_tienda,
-          text=f"TIENDA / TICKET: {tienda_ticket}",
+          text=texto_tienda_mostrar,
           font=("Helvetica", 9, "bold"),
           bg="#282a36",
           fg="#50fa7b",
-          wraplength=200,
+          wraplength=180,
           justify="left",
       ).pack(side="left")
 
-      lbl_copy_tienda = tk.Label(
-          row_tienda,
-          text="📋",
-          font=("Helvetica", 9, "bold"),
-          bg="#282a36",
-          fg="#f8f8f2",
-      )
-      lbl_copy_tienda.pack(side="left", padx=(6, 0))
-      lbl_copy_tienda.bind(
-          "<Button-1>",
-          lambda e, t=tienda_ticket, w=lbl_copy_tienda: (
-              self.copiar_al_portapapeles_con_popup(t, w)
-          ),
-      )
-
-    if ticket_archivo:
-      ticket_btn_container = tk.Frame(right_col, bg="#8be9fd")
-      ticket_btn_container.pack(anchor="w", pady=4)
-      lbl_ticket_descarga = tk.Label(
-          ticket_btn_container,
-          text="📥 Descargar Copia de Ticket",
-          bg="#8be9fd",
-          fg="#282a36",
-          font=("Helvetica", 8, "bold"),
-          padx=10,
-          pady=4,
-      )
-      lbl_ticket_descarga.pack()
-      for w in (ticket_btn_container, lbl_ticket_descarga):
-        w.bind(
+      if tienda_ticket:
+        lbl_copy_tienda = tk.Label(
+            row_tienda,
+            text="📋",
+            font=("Helvetica", 9, "bold"),
+            bg="#282a36",
+            fg="#f8f8f2",
+        )
+        lbl_copy_tienda.pack(side="left", padx=(6, 0))
+        lbl_copy_tienda.bind(
             "<Button-1>",
-            lambda e: self.descargar_copia_ticket(ticket_archivo),
+            lambda e, t=tienda_ticket, w=lbl_copy_tienda: (
+                self.copiar_al_portapapeles_con_popup(t, w)
+            ),
         )
-        w.bind(
-            "<Enter>", lambda e: ticket_btn_container.configure(bg="#9effff")
+
+      if ticket_archivo:
+        lbl_descarga_tienda = tk.Label(
+            row_tienda,
+            text="📥",
+            font=("Helvetica", 9, "bold"),
+            bg="#282a36",
+            fg="#8be9fd",
         )
-        w.bind(
-            "<Leave>", lambda e: ticket_btn_container.configure(bg="#8be9fd")
+        lbl_descarga_tienda.pack(side="left", padx=(6, 0))
+        lbl_descarga_tienda.bind(
+            "<Button-1>",
+            lambda e, ta=ticket_archivo: self.descargar_copia_ticket(ta),
         )
 
     if edicion == "Solo Steelbook":
@@ -1218,6 +1210,8 @@ class ColeccionJuegosApp:
     top.resizable(False, False)
     top.configure(bg="#282a36")
     self.configurar_ventana_modal(top)
+
+    self.ruta_ticket_temp = ""
 
     main_box = tk.Frame(top, bg="#282a36", padx=20, pady=15)
     main_box.pack(fill="both", expand=True)
@@ -1406,15 +1400,39 @@ class ColeccionJuegosApp:
         fg="white",
         font=("Helvetica", 9, "bold"),
     ).pack(anchor="w", pady=(2, 1))
+    
+    ticket_row_frame = tk.Frame(right_form, bg="#282a36")
+    ticket_row_frame.pack(fill="x", pady=(0, 6))
+
     entry_tienda = tk.Entry(
-        right_form,
+        ticket_row_frame,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
         insertbackground="white",
         relief="flat",
     )
-    entry_tienda.pack(fill="x", ipady=2, pady=(0, 6))
+    entry_tienda.pack(side="left", fill="x", expand=True, ipady=2)
+
+    def explorar_ticket():
+      archivo_elegido = filedialog.askopenfilename(
+          title="Seleccionar archivo de ticket",
+          filetypes=[("Todos los archivos", "*.*"), ("PDFs e Imágenes", "*.pdf *.jpg *.jpeg *.png")],
+      )
+      if archivo_elegido:
+        self.ruta_ticket_temp = archivo_elegido
+
+    btn_examinar_ticket = tk.Button(
+        ticket_row_frame,
+        text="Examinar",
+        command=explorar_ticket,
+        bg="white",
+        fg="black",
+        font=("Helvetica", 8, "bold"),
+        relief="flat",
+        padx=6,
+    )
+    btn_examinar_ticket.pack(side="right", padx=(4, 0))
 
     tk.Label(
         right_form,
@@ -1598,6 +1616,11 @@ class ColeccionJuegosApp:
         else:
           imagen_local = descargar_y_guardar_imagen(img_input)
 
+      ticket_archivo_local = ""
+      if self.ruta_ticket_temp:
+        if os.path.exists(self.ruta_ticket_temp):
+          ticket_archivo_local = guardar_ticket_desde_archivo(self.ruta_ticket_temp)
+
       conn = sqlite3.connect(DB_FILE)
       c = conn.cursor()
       c.execute(
@@ -1610,7 +1633,7 @@ class ColeccionJuegosApp:
               codigo if codigo else None,
               codigo_barras if codigo_barras else None,
               tienda_ticket,
-              None,
+              ticket_archivo_local if ticket_archivo_local else None,
               completo,
               precio,
               imagen_local,
@@ -1676,6 +1699,8 @@ class ColeccionJuegosApp:
     top.resizable(False, False)
     top.configure(bg="#282a36")
     self.configurar_ventana_modal(top)
+
+    self.ruta_ticket_temp = ticket_ant if ticket_ant else ""
 
     main_box = tk.Frame(top, bg="#282a36", padx=20, pady=15)
     main_box.pack(fill="both", expand=True)
@@ -1879,8 +1904,12 @@ class ColeccionJuegosApp:
         fg="white",
         font=("Helvetica", 9, "bold"),
     ).pack(anchor="w", pady=(2, 1))
+
+    ticket_row_frame = tk.Frame(right_form, bg="#282a36")
+    ticket_row_frame.pack(fill="x", pady=(0, 6))
+
     entry_tienda = tk.Entry(
-        right_form,
+        ticket_row_frame,
         font=("Helvetica", 10),
         bg="#44475a",
         fg="white",
@@ -1888,7 +1917,27 @@ class ColeccionJuegosApp:
         relief="flat",
     )
     entry_tienda.insert(0, tienda_ant if tienda_ant else "")
-    entry_tienda.pack(fill="x", ipady=2, pady=(0, 6))
+    entry_tienda.pack(side="left", fill="x", expand=True, ipady=2)
+
+    def explorar_ticket():
+      archivo_elegido = filedialog.askopenfilename(
+          title="Seleccionar archivo de ticket",
+          filetypes=[("Todos los archivos", "*.*"), ("PDFs e Imágenes", "*.pdf *.jpg *.jpeg *.png")],
+      )
+      if archivo_elegido:
+        self.ruta_ticket_temp = archivo_elegido
+
+    btn_examinar_ticket = tk.Button(
+        ticket_row_frame,
+        text="Examinar",
+        command=explorar_ticket,
+        bg="white",
+        fg="black",
+        font=("Helvetica", 8, "bold"),
+        relief="flat",
+        padx=6,
+    )
+    btn_examinar_ticket.pack(side="right", padx=(4, 0))
 
     tk.Label(
         right_form,
@@ -2076,10 +2125,20 @@ class ColeccionJuegosApp:
         if imagen_local != img_ant:
           eliminar_archivo_antiguo_si_procede(img_ant, "imagen_url")
 
+      ticket_local = ticket_ant
+      if self.ruta_ticket_temp != ticket_ant:
+        if self.ruta_ticket_temp and os.path.exists(self.ruta_ticket_temp):
+          ticket_local = guardar_ticket_desde_archivo(self.ruta_ticket_temp)
+        elif not self.ruta_ticket_temp:
+          ticket_local = ""
+
+        if ticket_local != ticket_ant:
+          eliminar_archivo_antiguo_si_procede(ticket_ant, "ticket_archivo")
+
       conn = sqlite3.connect(DB_FILE)
       c = conn.cursor()
       c.execute(
-          """UPDATE juegos SET titulo = ?, plataforma = ?, edicion = ?, codigo = ?, codigo_barras = ?, tienda_ticket = ?, completo = ?, precio = ?, imagen_url = ?, discos = ?, tipo_caja = ?
+          """UPDATE juegos SET titulo = ?, plataforma = ?, edicion = ?, codigo = ?, codigo_barras = ?, tienda_ticket = ?, ticket_archivo = ?, completo = ?, precio = ?, imagen_url = ?, discos = ?, tipo_caja = ?
                          WHERE id = ?""",
           (
               titulo,
@@ -2088,6 +2147,7 @@ class ColeccionJuegosApp:
               codigo if codigo else None,
               codigo_barras if codigo_barras else None,
               tienda_ticket,
+              ticket_local if ticket_local else None,
               completo,
               precio,
               imagen_local,
