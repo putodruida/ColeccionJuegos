@@ -714,6 +714,11 @@ class ColeccionJuegosApp:
       entry_barras,
       chk_completo,
       completo_var,
+      combo_caja,
+      lbl_discos_titulo,
+      entry_discos,
+      combo_pila,
+      al_cambiar_plataforma_fn,
       es_edicion=False,
   ):
     def al_cambiar_edicion(event=None):
@@ -723,25 +728,41 @@ class ColeccionJuegosApp:
         chk_completo.config(state="disabled")
         combo_plat.set("")
         combo_plat.config(state="disabled")
+        entry_codigo.config(state="normal")
         entry_codigo.delete(0, tk.END)
         entry_codigo.config(state="disabled", bg="#383a59")
+        entry_barras.config(state="normal")
         entry_barras.delete(0, tk.END)
         entry_barras.config(state="disabled", bg="#383a59")
-      elif edicion_actual == "Solo Cartucho":
-        completo_var.set(0)
-        chk_completo.config(state="disabled")
-        combo_plat.config(state="readonly")
-        entry_codigo.config(state="normal", bg="#44475a")
-        entry_barras.config(state="normal", bg="#44475a")
+        combo_caja.config(state="readonly")
+        combo_caja.set("Steelbook")
+        combo_caja.config(state="disabled")
+        lbl_discos_titulo.config(text="Nº de Discos:")
+        combo_pila.pack_forget()
+        combo_pila.set("")
+        entry_discos.pack(fill="x", ipady=2)
+        entry_discos.config(state="normal")
+        entry_discos.delete(0, tk.END)
+        entry_discos.config(state="disabled", bg="#383a59")
       else:
-        chk_completo.config(state="normal")
-        combo_plat.config(state="readonly")
-        entry_codigo.config(state="normal", bg="#44475a")
-        entry_barras.config(state="normal", bg="#44475a")
+        if str(combo_caja.cget("state")) == "disabled":
+          combo_caja.config(state="readonly")
+          combo_caja.set("")
+        if edicion_actual == "Solo Cartucho":
+          completo_var.set(0)
+          chk_completo.config(state="disabled")
+          combo_plat.config(state="readonly")
+          entry_codigo.config(state="normal", bg="#44475a")
+          entry_barras.config(state="normal", bg="#44475a")
+        else:
+          chk_completo.config(state="normal")
+          combo_plat.config(state="readonly")
+          entry_codigo.config(state="normal", bg="#44475a")
+          entry_barras.config(state="normal", bg="#44475a")
+        al_cambiar_plataforma_fn()
 
     combo_ed.bind("<<ComboboxSelected>>", al_cambiar_edicion)
-    if not es_edicion:
-      al_cambiar_edicion()
+    al_cambiar_edicion()
 
   def copiar_al_portapapeles_con_popup(self, texto, widget_referencia):
     self.root.clipboard_clear()
@@ -1350,6 +1371,15 @@ class ColeccionJuegosApp:
     )
 
     def al_cambiar_plataforma(event=None):
+      if combo_ed.get().strip() == "Solo Steelbook":
+        lbl_discos_titulo.config(text="Nº de Discos:")
+        combo_pila.pack_forget()
+        entry_discos.pack(fill="x", ipady=2)
+        entry_discos.config(state="normal")
+        entry_discos.delete(0, tk.END)
+        entry_discos.config(state="disabled", bg="#383a59")
+        return
+
       plat = combo_plat.get().strip()
       pila_plats = [
           "SNES",
@@ -1368,6 +1398,7 @@ class ColeccionJuegosApp:
         lbl_discos_titulo.config(text="Nº de Discos:")
         combo_pila.pack_forget()
         entry_discos.pack(fill="x", ipady=2)
+        entry_discos.config(state="normal")
         entry_discos.delete(0, tk.END)
         entry_discos.config(state="disabled", bg="#383a59")
       else:
@@ -1537,6 +1568,11 @@ class ColeccionJuegosApp:
         entry_barras,
         chk_completo,
         completo_var,
+        combo_caja,
+        lbl_discos_titulo,
+        entry_discos,
+        combo_pila,
+        al_cambiar_plataforma,
         es_edicion=False,
     )
 
@@ -1566,14 +1602,14 @@ class ColeccionJuegosApp:
             "Faltan datos", "Debes seleccionar una Plataforma."
         )
         return
-      tipo_caja = combo_caja.get().strip()
+      tipo_caja = "Steelbook" if edicion == "Solo Steelbook" else combo_caja.get().strip()
       if not tipo_caja:
         messagebox.showerror(
             "Faltan datos", "Debes seleccionar un tipo de Caja."
         )
         return
 
-      if plataforma in nula_plats:
+      if edicion == "Solo Steelbook" or plataforma in nula_plats:
         discos = None
       elif plataforma in pila_plats:
         discos = combo_pila.get().strip()
@@ -1854,6 +1890,15 @@ class ColeccionJuegosApp:
       combo_pila.set(discos_ant)
 
     def al_cambiar_plataforma(event=None):
+      if combo_ed.get().strip() == "Solo Steelbook":
+        lbl_discos_titulo.config(text="Nº de Discos:")
+        combo_pila.pack_forget()
+        entry_discos.pack(fill="x", ipady=2)
+        entry_discos.config(state="normal")
+        entry_discos.delete(0, tk.END)
+        entry_discos.config(state="disabled", bg="#383a59")
+        return
+
       plat = combo_plat.get().strip()
       pila_plats = [
           "SNES",
@@ -1872,6 +1917,7 @@ class ColeccionJuegosApp:
         lbl_discos_titulo.config(text="Nº de Discos:")
         combo_pila.pack_forget()
         entry_discos.pack(fill="x", ipady=2)
+        entry_discos.config(state="normal")
         entry_discos.delete(0, tk.END)
         entry_discos.config(state="disabled", bg="#383a59")
       else:
@@ -1879,6 +1925,8 @@ class ColeccionJuegosApp:
         combo_pila.pack_forget()
         entry_discos.pack(fill="x", ipady=2)
         entry_discos.config(state="normal", bg="#44475a")
+        if not entry_discos.get():
+          entry_discos.insert(0, "1")
 
     combo_plat.bind("<<ComboboxSelected>>", al_cambiar_plataforma)
     al_cambiar_plataforma()
@@ -2043,6 +2091,11 @@ class ColeccionJuegosApp:
         entry_barras,
         chk_completo,
         completo_var,
+        combo_caja,
+        lbl_discos_titulo,
+        entry_discos,
+        combo_pila,
+        al_cambiar_plataforma,
         es_edicion=True,
     )
 
@@ -2072,14 +2125,14 @@ class ColeccionJuegosApp:
             "Faltan datos", "Debes seleccionar una Plataforma."
         )
         return
-      tipo_caja = combo_caja.get().strip()
+      tipo_caja = "Steelbook" if edicion == "Solo Steelbook" else combo_caja.get().strip()
       if not tipo_caja:
         messagebox.showerror(
             "Faltan datos", "Debes seleccionar un tipo de Caja."
         )
         return
 
-      if plataforma in nula_plats:
+      if edicion == "Solo Steelbook" or plataforma in nula_plats:
         discos = None
       elif plataforma in pila_plats:
         discos = combo_pila.get().strip()
